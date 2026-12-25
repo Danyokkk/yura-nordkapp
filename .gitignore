@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vercel/
+.claude/
+.env*
+*.log
+
+# local only: reference photos and Blender sources
+photos/
+blender/

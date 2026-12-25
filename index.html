@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="uk" data-ink="light" data-theme="dark" data-intro>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Юра їде автостопом на Нордкап: наживо на карті</title>
+<meta name="description" content="Юра Білий їде автостопом із Києва на Нордкап: 7 країн, 14 днів, без грошей. Дивіться наживо на 3D-карті, де він зараз, яка там погода і чи встигає.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0a1322">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Юра на Нордкап">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="uk_UA">
+<meta property="og:title" content="Юра їде автостопом на Нордкап: наживо">
+<meta property="og:description" content="Київ – Нордкап без грошей за 14 днів. Жива 3D-карта: де Юра зараз, яка там погода, чи встигає.">
+<meta property="og:url" content="%SITE%/">
+<meta property="og:image" content="%SITE%/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/fonts/RoadUA-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/FixelText-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="preconnect" href="https://rtirl-a1d7f-default-rtdb.firebaseio.com" crossorigin>
+<link rel="stylesheet" href="/src/styles/app.css">
+</head>
+<body>
+<canvas id="space" aria-hidden="true"></canvas>
+<div id="map"></div>
+<div id="world" hidden></div>
+<div class="scrim" aria-hidden="true"></div>
+
+<main class="panel" id="panel">
+  <div class="panel-bg" aria-hidden="true"></div>
+  <button class="grab" id="grab" type="button" aria-label="Розгорнути панель"><span></span></button>
+  <div class="scroll" id="scroll">
+    <header class="say">
+      <h1 id="say">Юра їде автостопом із Києва на Нордкап без грошей</h1>
+      <p class="status" id="status" data-conn="wait"><i class="dot"></i><span id="status-t">Підключаюсь до його телефона…</span></p>
+    </header>
+    <div class="gantry" id="gantry">
+      <div class="board" id="board">
+        <canvas id="led" role="img" aria-label="Табло"></canvas>
+        <div class="board-cap" aria-hidden="true"><span id="led-cap1">шанс встигнути</span><span id="led-cap2">до дедлайну</span></div>
+      </div>
+      <div class="sign" id="sign" aria-label="Відстані дорогою"></div>
+      <div class="acts" id="acts"></div>
+    </div>
+    <div class="more" id="more" hidden></div>
+  </div>
+</main>
+
+<div class="seg" id="seg" role="tablist" aria-label="Вигляд"></div>
+<nav class="tools" id="tools" aria-label="Керування картою"></nav>
+<section class="tv" id="tv" aria-label="Ефір на Twitch"></section>
+<section class="strip" id="strip" aria-label="Шлях від Києва до Нордкапу"></section>
+<div id="float" aria-live="polite"></div>
+<noscript><p class="nojs">Для живої карти потрібен JavaScript. Ефір Юри: <a href="https://www.twitch.tv/bilyiiii">twitch.tv/bilyiiii</a></p></noscript>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { defineConfig, type Connect, type Plugin } from 'vite';
+
+const build = Date.now().toString(36);
+/** version.json tells open pages that a newer build is online */
+const version: Plugin = { name: 'version', apply: 'build', generateBundle() { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) }); } };
+
+/** Link previews need whole addresses. Vercel tells the build which address the site has. */
+const site = process.env.VERCEL_PROJECT_PRODUCTION_URL ? 'https://' + process.env.VERCEL_PROJECT_PRODUCTION_URL : '';
+const address: Plugin = { name: 'address', transformIndexHtml: { order: 'pre', handler: (html) => html.replaceAll('%SITE%', site) } };
+
+/** The functions of the api folder, also while developing and in the local preview: the same code that runs on Vercel, and like its CDN this keeps the answers. */
+type Load = (file: string) => Promise<Record<string, unknown>>;
+type Answer = { status: number; headers: [string, string][]; body: Buffer };
+const serve = (load: Load): Connect.NextHandleFunction => {
+  const kept = new Map<string, { until: number; answer: Promise<Answer> }>();
+  const ask = async (file: string, url: URL): Promise<Answer> => {
+    const r = await ((await load(file)).GET as (r: Request) => Promise<Response>)(new Request(url)), s = /s-maxage=(\d+)/.exec(r.headers.get('vercel-cdn-cache-control') ?? '')?.[1];
+    kept.get(url.href)!.until = Date.now() + (r.ok ? +(s ?? 0) * 1e3 : 0);
+    return { status: r.status, headers: [...r.headers], body: Buffer.from(await r.arrayBuffer()) };
+  };
+  return async (req, res, next) => {
+    const url = new URL(req.url ?? '/', 'http://localhost'), file = resolve(`.${url.pathname}.ts`);
+    if (!/^\/api\/\w+$/.test(url.pathname) || !existsSync(file)) return next();
+    try {
+      let k = kept.get(url.href);
+      if (!k || k.until < Date.now()) { k = { until: Infinity, answer: Promise.resolve(null as never) }; kept.set(url.href, k); k.answer = ask(file, url); }
+      const a = await k.answer;
+      res.statusCode = a.status; a.headers.forEach(([n, v]) => res.setHeader(n, v)); res.end(a.body);
+    } catch (e) { kept.delete(url.href); next(e); }
+  };
+};
+const api: Plugin = {
+  name: 'api',
+  configureServer(s) { s.middlewares.use(serve((f) => s.ssrLoadModule(f))); },
+  configurePreviewServer(s) { s.middlewares.use(serve((f) => import(pathToFileURL(f).href))); },
+};
+
+export default defineConfig({
+  plugins: [version, address, api],
+  define: { __BUILD__: JSON.stringify(build) },
+  server: { port: 5173, strictPort: true },
+  preview: { port: 4173, strictPort: true },
+  build: { target: 'es2022', assetsInlineLimit: 2048, chunkSizeWarningLimit: 1300 },
+});

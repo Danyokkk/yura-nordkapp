@@ -1,0 +1,70 @@
+// What the 3D scene must show, taken from live data only: sun, moon, stars, clouds, snow, wind, aurora and what Yura is doing.
+import { geomagLat, moonPos, sunPos, type SkyPos } from '../core/sun.ts';
+import { gmst } from '../core/stars.ts';
+import { LAST, R, dist } from '../core/route.ts';
+import type { Doing } from '../live.ts';
+import { kindOf, type Fall } from '../data/weather.ts';
+import { doing, heading, live, numbers, pos } from '../live.ts';
+import { standing } from '../ui/say.ts';
+
+export interface Cond {
+  t: number; lat: number; lon: number;
+  /** direction of the road ahead, degrees from north; it is +Z of the scene */
+  heading: number;
+  sun: SkyPos; moon: SkyPos & { lit: number };
+  /** local sidereal angle, degrees: turns the star sky */
+  sidereal: number;
+  cloud: number; fall: Fall; power: number;
+  /** 0 clear air .. 1 thick fog; vis: how far one sees, metres */
+  fog: number; vis: number;
+  wind: number; windDir: number; temp: number;
+  /** depth of the snow on the ground, metres; load: how much lies on branches and roofs, 0..1 */
+  snow: number; load: number;
+  /** km to the edge of the aurora oval in the north, negative when he is under it; null without data */
+  oval: number | null; kp: number;
+  doing: Doing; speed: number; still: number;
+  /** number of the road he is on, as «E 4» */
+  road: string | null;
+  /** he stands at the globe of Nordkapp: the way is done */
+  goal: boolean;
+  /** spruces and birches along the road, 0..1: the forest ends in Lapland, the last birches before the Barents Sea */
+  spruce: number; birch: number;
+}
+const fade = (from: number, to: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - from) / (to - from))); return 1 - t * t * (3 - 2 * t); };
+
+/** Bearing of the planned road over the next kilometre or so; his own heading when he moves by car. */
+export function roadBearing(): number {
+  const r = live.planner.route, [la, lo] = pos();
+  if (doing() !== 'car' && r && live.planner.roadRem != null) {
+    let i = 1;
+    while (i < r.length - 1 && dist(la, lo, r[i][0], r[i][1]) < 0.9) i++;
+    const b = r[i];
+    return ((Math.atan2((b[1] - lo) * Math.cos((la * Math.PI) / 180), b[0] - la) * 180) / Math.PI + 360) % 360;
+  }
+  return heading();
+}
+
+const q = new URLSearchParams(location.search);
+/** ?sim=alt:-8,cloud:10,fall:snow,... lets me and streamers look at any sky; never used without the parameter */
+const sim = Object.fromEntries((q.get('sim') ?? '').split(',').filter(Boolean).map((x) => x.split(':'))) as Record<string, string>;
+
+export function cond(now = Date.now()): Cond {
+  if (sim.h) now += +sim.h * 36e5;
+  const [lat, lon] = sim.lat ? [+sim.lat, +(sim.lon ?? 25)] : pos(), w = live.weather, k = w ? kindOf(w.code) : null;
+  const sun = sunPos(now, lat, lon), kp = +(sim.kp ?? live.kp ?? 0);
+  if (sim.alt) sun.alt = +sim.alt;
+  // metres a person sees through the air: measured when known, otherwise what the weather code says; sim fog 0..1
+  const act = (sim.do as Doing) ?? doing(now), goal = act !== 'car' && (!!sim.goal || (numbers(now).finished && dist(lat, lon, R[LAST].lat, R[LAST].lon) < 5));
+  const vis = Math.max(60, sim.fog ? 6000 / 30 ** +sim.fog : Math.min(w?.visibility ?? 3e4, k?.fog ? 6000 / 30 ** k.fog : 3e4));
+  return {
+    t: now, lat, lon, heading: goal ? 0 : sim.head ? +sim.head : roadBearing(), // the globe looks north over the sea
+    sun, moon: moonPos(now, lat, lon), sidereal: (gmst(now) + lon + 360) % 360,
+    cloud: +(sim.cloud ?? w?.cloud ?? 40) / 100, fall: (sim.fall as Fall) ?? k?.fall ?? 'none', power: +(sim.power ?? k?.power ?? 0),
+    fog: Math.max(0, Math.min(1, Math.log(6000 / vis) / Math.log(30))), vis,
+    wind: +(sim.wind ?? w?.wind ?? 8) / 3.6, windDir: w?.windDir ?? 220, temp: +(sim.temp ?? w?.temp ?? -2),
+    snow: Math.max(goal ? 0.3 : 0, +(sim.snow ?? w?.snowDepth ?? (lat > 60 ? 0.15 : 0))), // the weather grid sees the sea there, the plateau 307 m above it is white all winter
+    load: Math.max(goal ? 0.45 : 0, +(sim.load ?? live.load ?? ((w?.temp ?? -2) < -1 && (w?.snowDepth ?? 0.2) > 0.1 ? 0.7 : 0.1))),
+    oval: live.kp == null && !sim.kp ? null : (66.5 - 2 * kp - geomagLat(lat, lon)) * 111, kp,
+    doing: goal ? 'stand' : act, goal, spruce: goal ? 0 : fade(67.4, 69.5, lat), birch: goal ? 0 : fade(69.8, 70.7, lat), speed: +(sim.v ?? live.speed ?? 0), still: sim.still ? +sim.still * 6e4 : standing(now), road: live.place?.road ?? null,
+  };
+}

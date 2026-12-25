@@ -1,0 +1,46 @@
+import { OSRM } from '../core/config.ts';
+import { fromPolyline, type RoadPt } from '../core/roads.ts';
+import { cleanTrack, decodeSeed, type TrackPt } from '../core/track.ts';
+
+/** Does this host have our server functions? Unknown until the first answer. */
+let hasApi: boolean | null = null;
+const isJson = (r: Response) => /json/.test(r.headers.get('content-type') ?? '');
+
+/** Points of the shared recording that are newer than this second; 0 asks for everything. */
+export async function fetchTrack(after: number): Promise<TrackPt[] | null> {
+  try {
+    const r = await fetch('/api/track' + (after ? '?after=' + after : ''));
+    if (r.ok && isJson(r)) { hasApi = true; return cleanTrack(await r.json()); }
+    hasApi = false;
+  } catch { /* offline */ }
+  return null;
+}
+/** The snapshot that ships with the site: nearly the whole way in one small file, so the server only sends what is newer. */
+export async function fetchSeed(): Promise<TrackPt[]> {
+  const { d } = await fetch(`/data/track-seed.json?v=${__BUILD__}`).then((r) => (r.ok ? r.json() : Promise.reject(r.status))) as { d: number[] };
+  return decodeSeed(d);
+}
+
+const CACHE = 'yuraRoad', CACHE_MS = 6 * 36e5;
+/** The last whole route kept in this browser: the lines appear at once and the free road service gets fewer requests. */
+export function cachedRoute(): { pts: RoadPt[]; n: number } | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE) ?? 'null');
+    return c && Date.now() - c.at < CACHE_MS ? { pts: fromPolyline(c.g), n: c.n } : null;
+  } catch { return null; }
+}
+
+/** Road route through the points, straight from OSRM as on the original site. When a network blocks it, our function asks instead. */
+export async function fetchRoute(pts: [number, number][], n: number | null): Promise<RoadPt[]> {
+  const path = pts.map((p) => p[1].toFixed(5) + ',' + p[0].toFixed(5)).join(';');
+  const read = async (r: Response) => {
+    const d = await r.json();
+    if (d.code !== 'Ok') throw Error(d.code);
+    const g = d.routes[0].geometry as string;
+    if (n != null) try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), n, g })); } catch { /* storage is full or off */ }
+    return fromPolyline(g);
+  };
+  try { return await read(await fetch(OSRM + path + '?overview=full&geometries=polyline', { signal: AbortSignal.timeout(15e3) })); }
+  catch (e) { if (!hasApi) throw e; }
+  return read(await fetch('/api/route?p=' + encodeURIComponent(path)));
+}

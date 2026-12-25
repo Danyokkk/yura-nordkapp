@@ -1,0 +1,173 @@
+import { REROUTE_KM, REROUTE_MS, ROAD_JUMP, ROAD_STEP, ROAD_WINDOW } from './config.ts';
+import { LAST, R, cpIdx, dist, lineTo, nextIdx, type State } from './route.ts';
+
+/** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route */
+export type RoadPt = [number, number, number];
+
+/** Google polyline (precision 5), thinned to ROAD_STEP. Km are summed over all vertices before thinning. */
+export function decode(str: string): RoadPt[] {
+  const out: RoadPt[] = [];
+  let i = 0, lat = 0, lon = 0, km = 0, prev: [number, number] | null = null;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b: number, sh = 0, r = 0;
+      do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32);
+      const d = r & 1 ? ~(r >> 1) : r >> 1;
+      if (k) lon += d; else lat += d;
+    }
+    const p: [number, number] = [lat / 1e5, lon / 1e5], l = out[out.length - 1];
+    if (prev) km += dist(prev[0], prev[1], p[0], p[1]);
+    prev = p;
+    if (!l || i >= str.length || dist(l[0], l[1], p[0], p[1]) >= ROAD_STEP) out.push([p[0], p[1], km]);
+  }
+  return out;
+}
+
+export interface Near { i: number; t: number; d: number }
+/** Nearest segment of a polyline among the first n vertices: end index (-1 if none), share 0..1, distance in km */
+export function nearest(pts: ArrayLike<ArrayLike<number>>, lat: number, lon: number, n = pts.length): Near {
+  const k = Math.cos((lat * Math.PI) / 180), px = lon * k;
+  let best: Near = { i: -1, t: 0, d: Infinity };
+  for (let i = 1; i < Math.min(n, pts.length); i++) {
+    const ax = pts[i - 1][1] * k, ay = pts[i - 1][0], dx = pts[i][1] * k - ax, dy = pts[i][0] - ay;
+    const t = dx || dy ? Math.max(0, Math.min(1, ((px - ax) * dx + (lat - ay) * dy) / (dx * dx + dy * dy))) : 0;
+    const d = Math.hypot(ax + dx * t - px, ay + dy * t - lat) * 111.2;
+    if (d < best.d) best = { i, t, d };
+  }
+  return best;
+}
+
+/** Turns an OSRM geometry into [lat, lon, km to the end]. */
+export function fromPolyline(geometry: string): RoadPt[] {
+  const g = decode(geometry), T = g[g.length - 1][2];
+  g.forEach((p) => (p[2] = T - p[2]));
+  return g;
+}
+
+type LL = [number, number];
+/** n is set when the whole route is requested: the number of the next city, so the answer can be cached */
+export type RouteFetcher = (pts: LL[], n: number | null) => Promise<RoadPt[]>;
+export interface Lines { done: ArrayLike<number>[]; next: ArrayLike<number>[]; plan: ArrayLike<number>[] }
+
+/**
+ * One request gives the whole route: Kyiv, passed cities, Yura, cities ahead, Nordkapp. At Yura it splits into
+ * what is done (doneRoad) and what is ahead (route). While he follows the plan, vertices move from one to the other.
+ * When he leaves it, only the piece to the nearest city is requested again. Logic and thresholds as on the original site.
+ */
+export class RoadPlanner {
+  route: RoadPt[] | null = null; // route[0] is the vertex behind Yura, also the last one of doneRoad
+  doneRoad: RoadPt[] | null = null;
+  road = false;
+  roadRem: number | null = null; // km to the finish by road; null until roads are loaded
+  cpFin: (number | undefined)[] = []; // km by road from R[i] to the finish
+  private routing = false;
+  private lastReq = 0;
+  private lastOk = false;
+  private slack = 0; // km by which the router pulled Yura to the road: standing aside is not leaving it
+  private again: ReturnType<typeof setTimeout> | 0 = 0;
+  private fetchRoute: RouteFetcher;
+  private onChange: () => void;
+
+  constructor(fetchRoute: RouteFetcher, onChange: () => void) {
+    this.fetchRoute = fetchRoute;
+    this.onChange = onChange;
+  }
+
+  private adoptWhole(g: RoadPt[], n: number, pos: LL): void {
+    const s = nearest(g, pos[0], pos[1]), i = Math.max(1, s.i);
+    this.doneRoad = g.slice(0, i);
+    this.route = g.slice(i - 1);
+    this.slack = s.d;
+    for (let k = n; k < R.length; k++) {
+      const r = this.route, c = nearest(r, ...R[k].via);
+      this.cpFin[k] = r[c.i - 1][2] - c.t * (r[c.i - 1][2] - r[c.i][2]);
+    }
+  }
+
+  /** Uses a route saved in the browser, so the lines appear at once. False when it does not fit any more. */
+  restore(pts: RoadPt[], n: number, st: State): boolean {
+    if (this.road || st.lat == null || n !== nextIdx(st.done) || pts.length < 3) return false;
+    const pos: LL = [st.lat, st.lon!];
+    if (nearest(pts, pos[0], pos[1]).d > REROUTE_KM) return false;
+    this.adoptWhole(pts, n, pos);
+    this.road = true;
+    return true;
+  }
+
+  /** draft: only draw what is known, no request */
+  plan(st: State, draft = false): void {
+    const n = nextIdx(st.done), pos: LL = st.lat != null ? [st.lat, st.lon!] : R[0].via;
+    if (n >= R.length) { this.roadRem = null; this.onChange(); return; } // arrived
+    const rest = R.slice(n).map((r) => r.via);
+    let on = false;
+    if (this.road && this.route && this.doneRoad) {
+      const route = this.route, s = nearest(route, pos[0], pos[1], ROAD_WINDOW);
+      on = s.d <= REROUTE_KM + this.slack;
+      if (on) {
+        for (let i = 1; i < s.i; i++) this.doneRoad.push(route[i]);
+        this.route = route.slice(s.i - 1);
+        if (s.d <= REROUTE_KM) this.slack = 0;
+        this.roadRem = this.route[0][2] - s.t * (this.route[0][2] - this.route[1][2]);
+      }
+    } else {
+      this.route = [pos, ...rest].map((p) => [p[0], p[1], 0]);
+      this.roadRem = null;
+    }
+    this.onChange();
+    if (on || this.routing || draft) return;
+
+    const last = this.road ? this.doneRoad![this.doneRoad!.length - 1] : null;
+    const whole = !last || dist(last[0], last[1], pos[0], pos[1]) > ROAD_JUMP;
+    // a normal rebuild at most once per REROUTE_MS; after a jump 5 s, but only if the previous request worked
+    if (Date.now() - this.lastReq < (this.road && whole && this.lastOk ? 5e3 : REROUTE_MS)) {
+      if (this.road && whole && this.lastOk && !this.again) {
+        this.again = setTimeout(() => { this.again = 0; this.plan(st); }, 5100);
+      }
+      return;
+    }
+    this.routing = true;
+    this.lastReq = Date.now();
+    const tail = whole ? null : this.route!.slice(Math.max(0, nearest(this.route!, ...R[n].via).i));
+    const pts: LL[] = whole
+      ? [...R.slice(0, n).map((r) => r.via), ...(st.lat != null ? [pos] : []), ...rest]
+      : [pos, R[n].via];
+    this.fetchRoute(pts, whole ? n : null).then((g) => {
+      if (whole) {
+        // The first GPS point often lands while the router is still thinking: split the answer where he is now,
+        // and if he is not on that road at all, ask again from the right place at once.
+        const cur: LL = st.lat != null ? [st.lat, st.lon!] : pos, moved = dist(pos[0], pos[1], cur[0], cur[1]) > ROAD_JUMP;
+        if (moved && nearest(g, cur[0], cur[1]).d > REROUTE_KM) { this.lastReq = 0; return; }
+        this.adoptWhole(g, moved ? nextIdx(st.done) : n, moved ? cur : pos);
+      } else {
+        g.forEach((p) => (p[2] += tail![0][2]));
+        this.doneRoad!.push(g[0]);
+        this.route = g.concat(tail!);
+        this.slack = dist(pos[0], pos[1], g[0][0], g[0][1]);
+      }
+      this.road = true;
+      this.lastOk = true;
+    }, () => { this.lastOk = false; }).finally(() => { this.routing = false; this.plan(st); });
+  }
+
+  /** The three lines of the map: done, to the next checkpoint, and the rest. */
+  lines(st: State): Lines {
+    const n = nextIdx(st.done), pos: LL = st.lat != null ? [st.lat, st.lon!] : R[0].via;
+    const fin = n >= R.length, route = this.route ?? [];
+    const plan = fin ? [] : [pos, ...route.slice(1)];
+    const c = fin ? -1 : cpIdx(st.done);
+    let j = c - n + 1;
+    if (this.road && !fin && c >= 0) {
+      j = 1;
+      while (j < route.length - 1 && route[j][2] > this.cpFin[c]!) j++;
+    }
+    const next = c < 0 ? [] : [pos, ...route.slice(1, j + 1)];
+    let done: ArrayLike<number>[];
+    if (this.doneRoad) done = [...this.doneRoad, pos];
+    else {
+      done = lineTo(st.done);
+      if (st.lat != null && !fin) done[done.length - 1] = pos;
+    }
+    return { done, next, plan };
+  }
+}
+export const FINISH = R[LAST];
