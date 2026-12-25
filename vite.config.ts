@@ -22,8 +22,9 @@ const serve = (load: Load): Connect.NextHandleFunction => {
     return { status: r.status, headers: [...r.headers], body: Buffer.from(await r.arrayBuffer()) };
   };
   return async (req, res, next) => {
-    const url = new URL(req.url ?? '/', 'http://localhost'), file = resolve(`.${url.pathname}.ts`);
-    if (!/^\/api\/\w+$/.test(url.pathname) || !existsSync(file)) return next();
+    const name = /^\/api\/(\w+)(?=\?|$)/.exec(req.url ?? '')?.[1], file = resolve(`api/${name}.ts`);
+    if (!name || !existsSync(file)) return next();
+    const url = new URL(req.url!, 'http://localhost');
     try {
       let k = kept.get(url.href);
       if (!k || k.until < Date.now()) { k = { until: Infinity, answer: Promise.resolve(null as never) }; kept.set(url.href, k); k.answer = ask(file, url); }
