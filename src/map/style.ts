@@ -1,5 +1,6 @@
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, SkySpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl';
-import { NAMES_UK } from '../data/geo.ts';
+import { TILES } from '../core/config.ts';
+import { NAMES_UK } from '../data/names.ts';
 import type { Palette } from './palette.ts';
 
 type Ex = ExpressionSpecification;
@@ -11,21 +12,26 @@ const inClass = (...c: string[]): FilterSpecification => ['match', ['get', 'clas
 const all = (...f: FilterSpecification[]): FilterSpecification => ['all', ...f] as FilterSpecification;
 const notTunnel: FilterSpecification = ['!=', ['get', 'brunnel'], 'tunnel'];
 
+/** The fonts of the page, see app.css. Without a glyph address the library draws the letters itself, so no letter files are downloaded; it takes weight and slant from these names. */
+const TEXT = 'Fixel Medium', BOLD = 'Fixel Semibold', SLANT = 'Fixel Italic';
+
 /** Ukrainian name, then our own list for the far north, then the local name in Latin letters. */
 const NAME: Ex = ['coalesce', ['get', 'name:uk'], ['match', ['coalesce', ['get', 'name:latin'], ['get', 'name'], ''], ...Object.entries(NAMES_UK).flat(), ['coalesce', ['get', 'name:latin'], ['get', 'name']]]] as unknown as Ex;
 
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const geo = (): SourceSpecification => ({ type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
 const line = (): SourceSpecification => ({ type: 'geojson', data: { type: 'FeatureCollection', features: [] }, lineMetrics: true, tolerance: 0.3, buffer: 32 });
-const dem = (): SourceSpecification => ({
-  type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], tileSize: 512, encoding: 'terrarium', maxzoom: 12,
+const dem = (maxzoom: number): SourceSpecification => ({
+  type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'], tileSize: 512, encoding: 'terrarium', maxzoom,
   attribution: '<a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>',
 });
 
-export const sources = (): Record<string, SourceSpecification> => ({
-  omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
-  dem: dem(),
-  relief: dem(),
+/** tiles: address of the vector tiles when our server has already told it; small: hills in less detail */
+export interface Look { tiles: string | null; small: boolean; hills: boolean }
+const sources = (o: Look): Record<string, SourceSpecification> => ({
+  omt: o.tiles ? { type: 'vector', tiles: [o.tiles], maxzoom: 14 } : { type: 'vector', url: TILES },
+  dem: dem(o.small ? 11 : 12),
+  relief: dem(o.small ? 9 : 12),
   sat: {
     type: 'raster', tiles: [ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 17,
     attribution: 'Знімки: Esri, Maxar, Earthstar Geographics',
@@ -43,7 +49,8 @@ export const sources = (): Record<string, SourceSpecification> => ({
 /** The layer of the custom globe goes right before this one. */
 export const ABOVE_EARTH = 'border4';
 
-export function layers(p: Palette, base: Base): LayerSpecification[] {
+/** hills: the relief is shown. It comes after the roads and the names */
+export function layers(p: Palette, base: Base, hills: boolean): LayerSpecification[] {
   const winter = base === 'winter', osm = base === 'osm', sat = base === 'sat';
   const vis = (on: boolean) => ({ visibility: on ? 'visible' : 'none' } as const);
   const label = sat ? '#FFFFFF' : p.label, label2 = sat ? '#E7EEF7' : p.label2, halo = sat ? 'rgba(6,14,26,.78)' : p.halo;
@@ -75,10 +82,10 @@ export function layers(p: Palette, base: Base): LayerSpecification[] {
     { id: 'streets', type: 'raster', source: 'streets', layout: vis(false), paint: { 'raster-fade-duration': 200 } },
     { id: 'osm', type: 'raster', source: 'osm', layout: vis(osm), paint: { 'raster-fade-duration': 200 } },
     {
-      id: 'relief', type: 'hillshade', source: 'relief', minzoom: 5, layout: vis(!osm),
+      id: 'relief', type: 'hillshade', source: 'relief', minzoom: 5, layout: vis(!osm && hills),
       paint: {
         'hillshade-method': 'igor', 'hillshade-shadow-color': p.hillShadow, 'hillshade-highlight-color': p.hillLight, 'hillshade-accent-color': p.hillShadow,
-        'hillshade-exaggeration': z(1, 5, 0, 6.5, (sat ? 0.25 : p.hill), 13, (sat ? 0.2 : p.hill)),
+        'hillshade-exaggeration': hills ? z(1, 5, 0, 6.5, (sat ? 0.25 : p.hill), 13, (sat ? 0.2 : p.hill)) : 0,
         'hillshade-illumination-direction': 200, 'hillshade-illumination-anchor': 'map',
       },
     } as LayerSpecification,
@@ -135,17 +142,17 @@ export function layers(p: Palette, base: Base): LayerSpecification[] {
     { ...mine('gps', 'gps', p.gps, z(1.3, 9, 1, 14, 2.4), z(1, 9.5, 0, 11, 0.9)), minzoom: 9.5 } as LayerSpecification,
 
     // labels
-    { ...text('l-road', 'transportation_name', 8, 24, ['all', ['has', 'ref'], ['<=', ['get', 'ref_length'], 7], inClass('motorway', 'trunk', 'primary', 'secondary')] as FilterSpecification, 'Noto Sans Bold', 10.5, sat ? '#fff' : p.label2, { 'symbol-placement': 'line', 'text-rotation-alignment': 'viewport', 'symbol-spacing': 420, 'text-padding': 24, 'text-pitch-alignment': 'viewport' }, {}, ['slice', ['get', 'ref'], 0, 6] as unknown as Ex) },
-    { ...text('l-street', 'transportation_name', 14, 24, inClass('primary', 'secondary', 'tertiary', 'minor'), 'Noto Sans Regular', 11.5, label2, { 'symbol-placement': 'line' }) },
-    text('l-water', 'water_name', 3, 24, null, 'Noto Sans Italic', z(1, 3, 11, 9, 14), '#fff', { 'text-letter-spacing': 0.04, 'text-max-width': 6 }, {
+    { ...text('l-road', 'transportation_name', 8, 24, ['all', ['has', 'ref'], ['<=', ['get', 'ref_length'], 7], inClass('motorway', 'trunk', 'primary', 'secondary')] as FilterSpecification, BOLD, 10.5, sat ? '#fff' : p.label2, { 'symbol-placement': 'line', 'text-rotation-alignment': 'viewport', 'symbol-spacing': 420, 'text-padding': 24, 'text-pitch-alignment': 'viewport' }, {}, ['slice', ['get', 'ref'], 0, 6] as unknown as Ex) },
+    { ...text('l-street', 'transportation_name', 14, 24, inClass('primary', 'secondary', 'tertiary', 'minor'), TEXT, 11.5, label2, { 'symbol-placement': 'line' }) },
+    text('l-water', 'water_name', 3, 24, null, SLANT, z(1, 3, 11, 9, 14), '#fff', { 'text-letter-spacing': 0.04, 'text-max-width': 6 }, {
       'text-color': ['interpolate', ['linear'], ['zoom'], 5, '#BFD8F5', 6.4, sat ? '#CFE3FF' : p.waterLabel], 'text-halo-color': ['interpolate', ['linear'], ['zoom'], 5, 'rgba(6,18,40,.5)', 6.4, halo], 'text-halo-width': 1.1,
     }),
-    text('l-peak', 'mountain_peak', 11, 24, ['<=', ['get', 'rank'], 2], 'Noto Sans Regular', 11, label2, {}, {}, ['case', ['has', 'ele'], ['concat', NAME, '\n', ['to-string', ['get', 'ele']], ' м'], NAME] as unknown as Ex),
-    text('l-village', 'place', 10, 24, inClass('village', 'suburb', 'hamlet'), 'Noto Sans Regular', z(1, 10, 11, 15, 15), label2, { 'symbol-sort-key': ['get', 'rank'] }),
-    text('l-town', 'place', 7.5, 24, inClass('town'), 'Noto Sans Regular', z(1, 7.5, 11.5, 14, 19), label, { 'symbol-sort-key': ['get', 'rank'] }),
-    text('l-city', 'place', 5, 15, inClass('city'), 'Noto Sans Bold', z(1, 5, 11.5, 12, 22), label, { 'symbol-sort-key': ['get', 'rank'] }),
+    text('l-peak', 'mountain_peak', 11, 24, ['<=', ['get', 'rank'], 2], TEXT, 11, label2, {}, {}, ['case', ['has', 'ele'], ['concat', NAME, '\n', ['to-string', ['get', 'ele']], ' м'], NAME] as unknown as Ex),
+    text('l-village', 'place', 10, 24, inClass('village', 'suburb', 'hamlet'), TEXT, z(1, 10, 11, 15, 15), label2, { 'symbol-sort-key': ['get', 'rank'] }),
+    text('l-town', 'place', 7.5, 24, inClass('town'), TEXT, z(1, 7.5, 11.5, 14, 19), label, { 'symbol-sort-key': ['get', 'rank'] }),
+    text('l-city', 'place', 5, 15, inClass('city'), BOLD, z(1, 5, 11.5, 12, 22), label, { 'symbol-sort-key': ['get', 'rank'] }),
     {
-      ...text('l-country', 'place', 2, 8, all(inClass('country'), ['<=', ['get', 'rank'], 4]), 'Noto Sans Bold', z(1, 2, 10, 6, 17), '#fff', { 'text-letter-spacing': 0.02, 'symbol-sort-key': ['get', 'rank'] }),
+      ...text('l-country', 'place', 2, 8, all(inClass('country'), ['<=', ['get', 'rank'], 4]), BOLD, z(1, 2, 10, 6, 17), '#fff', { 'text-letter-spacing': 0.02, 'symbol-sort-key': ['get', 'rank'] }),
       paint: { 'text-color': ['interpolate', ['linear'], ['zoom'], 5, '#FFFFFF', 6.4, label] as unknown as Ex, 'text-halo-color': ['interpolate', ['linear'], ['zoom'], 5, 'rgba(6,14,26,.55)', 6.4, halo] as unknown as Ex, 'text-halo-width': 1.5, 'text-opacity': z(1, 2, 0.75, 4, 0.92) },
     } as LayerSpecification,
 
@@ -153,7 +160,7 @@ export function layers(p: Palette, base: Base): LayerSpecification[] {
     { id: 'stops', type: 'circle', source: 'stops', minzoom: 7, paint: { 'circle-radius': 4.5, 'circle-color': '#FFFFFF', 'circle-stroke-width': 2.5, 'circle-stroke-color': p.done, 'circle-pitch-alignment': 'map' } },
     {
       id: 'temps', type: 'symbol', source: 'temps', minzoom: 3.2,
-      layout: { 'text-field': ['get', 't'], 'text-font': ['Noto Sans Bold'], 'text-size': z(1, 4, 11.5, 9, 14), 'text-padding': 14 },
+      layout: { 'text-field': ['get', 't'], 'text-font': [BOLD], 'text-size': z(1, 4, 11.5, 9, 14), 'text-padding': 14 },
       paint: {
         'text-color': ['interpolate', ['linear'], ['get', 'v'], -25, '#8FB8FF', -10, '#BBD6FF', 0, '#E6F1FF', 5, '#FFE3C2', 15, '#FFC48A'] as unknown as Ex,
         'text-halo-color': 'rgba(8,20,40,.86)', 'text-halo-width': 1.6,
@@ -169,13 +176,12 @@ export const sky = (p: Palette): SkySpecification => ({
   'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.55, 3, 0.35, 5, 0.12, 6.5, 0],
 });
 
-export const style = (p: Palette, base: Base): StyleSpecification => ({
+export const style = (p: Palette, base: Base, o: Look): StyleSpecification => ({
   version: 8,
-  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   projection: { type: 'globe' },
   transition: { duration: 900, delay: 0 },
   light: { anchor: 'map', position: [1.5, 200, 40], intensity: 0.35 },
   sky: sky(p),
-  sources: sources(),
-  layers: layers(p, base),
+  sources: sources(o),
+  layers: layers(p, base, o.hills),
 });

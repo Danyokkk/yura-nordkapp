@@ -1,5 +1,5 @@
 // The sound of the road, made from filtered noise in the browser: real wind speed, passing cars, steps in the snow, the hum inside a car.
-export interface Heard { wind: number; gust: number; driving: boolean; walking: boolean; speed: number; /** nearest car: distance in metres and side -1..1 */ car: { d: number; side: number } | null }
+export interface Heard { wind: number; gust: number; driving: boolean; walking: boolean; /** behind glass: the wind is far away, a fridge hums */ inside?: boolean; speed: number; /** nearest car: distance in metres and side -1..1 */ car: { d: number; side: number } | null }
 export class Sound {
   on = false;
   private ac: AudioContext | null = null; private out!: GainNode;
@@ -37,10 +37,10 @@ export class Sound {
   tick(dt: number, h: Heard): void {
     const a = this.ac; if (!a || !this.on) return;
     const t = a.currentTime, w = Math.min(1, h.wind / 16);
-    this.wind.g.gain.setTargetAtTime((0.035 + 0.4 * w * (0.7 + 0.6 * h.gust)) * (h.driving ? 0.35 : 1), t, 0.4); this.wind.f.frequency.setTargetAtTime(260 + 420 * w * (0.6 + 0.8 * h.gust), t, 0.5);
-    this.hum.g.gain.setTargetAtTime(h.driving ? 0.2 : 0, t, 0.4); this.hum.og.gain.setTargetAtTime(h.driving ? 0.09 : 0, t, 0.4); this.hum.o.frequency.setTargetAtTime(38 + h.speed * 0.95, t, 0.4);
+    this.wind.g.gain.setTargetAtTime((0.035 + 0.4 * w * (0.7 + 0.6 * h.gust)) * (h.driving ? 0.35 : h.inside ? 0.16 : 1), t, 0.4); this.wind.f.frequency.setTargetAtTime(260 + 420 * w * (0.6 + 0.8 * h.gust), t, 0.5);
+    this.hum.g.gain.setTargetAtTime(h.driving ? 0.2 : h.inside ? 0.05 : 0, t, 0.4); this.hum.og.gain.setTargetAtTime(h.driving ? 0.09 : h.inside ? 0.05 : 0, t, 0.4); this.hum.o.frequency.setTargetAtTime(h.inside ? 49.5 : 38 + h.speed * 0.95, t, 0.4);
     const near = h.car ? 1 / (1 + (h.car.d * h.car.d) / 70) : 0;
-    this.pass.g.gain.setTargetAtTime(near * 0.7, t, 0.08); this.pass.f.frequency.setTargetAtTime(380 + 900 * near, t, 0.1); if (h.car) this.pass.p.pan.setTargetAtTime(h.car.side * 0.8, t, 0.1);
+    this.pass.g.gain.setTargetAtTime(near * (h.inside ? 0.45 : 0.7), t, 0.08); this.pass.f.frequency.setTargetAtTime(380 + 900 * near, t, 0.1); if (h.car) this.pass.p.pan.setTargetAtTime(h.car.side * 0.8, t, 0.1);
     if (h.walking) { this.step -= dt; if (this.step < 0) { this.step = 0.54; this.crunch(); } }
   }
 }

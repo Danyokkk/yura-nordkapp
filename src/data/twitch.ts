@@ -10,6 +10,9 @@ export const channelUrl = `https://www.twitch.tv/${TWITCH}`;
 export const thumbUrl = (w: number, h: number): string =>
   `https://static-cdn.jtvnw.net/previews-ttv/live_user_${TWITCH}-${w}x${h}.jpg?t=${Math.floor(Date.now() / 3e5)}`;
 
+/** the one in the box: small on a phone, where the box is small */
+export const thumb = (): string => (matchMedia('(min-width: 900px)').matches ? thumbUrl(640, 360) : thumbUrl(440, 248));
+
 export async function pollStream(): Promise<Stream> {
   const [up, vw] = await Promise.allSettled([
     fetch(UPTIME).then((r) => (r.ok ? r.text() : Promise.reject(r.status))),

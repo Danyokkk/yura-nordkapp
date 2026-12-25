@@ -114,7 +114,7 @@ function setPlaying(v: boolean): void {
   if (v) { if (rep.f >= 1) rep.f = 0; rep.raf = requestAnimationFrame(tick); } else seek(rep.f);
 }
 function tick(t: number): void {
-  const dt = Math.min(100, t - rep.was); rep.was = t;
+  const dt = Math.max(0, Math.min(100, t - rep.was)); rep.was = t;
   rep.f = Math.min(1, rep.f + dt / PLAY_MS);
   seek(rep.f);
   if (rep.f >= 1) setPlaying(false); else rep.raf = requestAnimationFrame(tick);

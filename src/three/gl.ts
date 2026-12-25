@@ -2,10 +2,10 @@
 import { BufferAttribute, CustomToneMapping, PCFShadowMap, SRGBColorSpace, ShaderChunk, WebGLRenderer, type Object3D, type Mesh, type Material } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { lite } from '../core/device.ts';
 
-const nav = navigator as { deviceMemory?: number; hardwareConcurrency?: number };
 /** phones and weak machines get the light models and fewer trees and flakes */
-export const lite = matchMedia('(pointer: coarse)').matches || (nav.deviceMemory ?? 8) <= 4 || (nav.hardwareConcurrency ?? 8) <= 4;
+export { lite };
 
 /** Colour like on film: AgX keeps bright cloth from burning out, a little contrast and colour is added back. */
 function filmCurve(): void {
@@ -44,6 +44,8 @@ export function gl(): WebGLRenderer {
   r.shadowMap.enabled = true;
   r.shadowMap.type = PCFShadowMap;
   r.setClearColor(0, 0);
+  r.debug.checkShaderErrors = import.meta.env.DEV; // each check is a question to the card that stops the page
+  r.capabilities.getMaxAnisotropy(); // the same: asked now, while the card has nothing to do, and remembered
   const cv = r.domElement;
   cv.addEventListener('webglcontextlost', () => { cv.style.visibility = 'hidden'; });
   cv.addEventListener('webglcontextrestored', () => setTimeout(() => { for (const f of back) f(); cv.style.visibility = ''; }));

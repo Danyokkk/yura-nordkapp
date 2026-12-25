@@ -11,6 +11,20 @@ const version: Plugin = { name: 'version', apply: 'build', generateBundle() { th
 const site = process.env.VERCEL_PROJECT_PRODUCTION_URL ? 'https://' + process.env.VERCEL_PROJECT_PRODUCTION_URL : '';
 const address: Plugin = { name: 'address', transformIndexHtml: { order: 'pre', handler: (html) => html.replaceAll('%SITE%', site) } };
 
+/** The map comes in a piece of its own beside the words. The page names its files at once, so the browser does not learn about them one after another. */
+const ahead: Plugin = {
+  name: 'ahead', apply: 'build',
+  transformIndexHtml: {
+    order: 'post',
+    handler(_html, ctx) {
+      const all = Object.values(ctx.bundle ?? {}).filter((c) => c.type === 'chunk'), of = (f: string) => all.find((c) => c.fileName === f), main = all.find((c) => c.isEntry), stage = all.find((c) => c.facadeModuleId?.replaceAll('\\', '/').endsWith('/src/stage.ts'));
+      const want = new Set<string>(), add = (f: string): void => { if (want.has(f) || f === main?.fileName || main?.imports.includes(f)) return; want.add(f); of(f)?.imports.forEach(add); };
+      if (stage) add(stage.fileName);
+      return [...want].map((f) => ({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, fetchpriority: 'low', href: '/' + f }, injectTo: 'head' as const }));
+    },
+  },
+};
+
 /** The functions of the api folder, also while developing and in the local preview: the same code that runs on Vercel, and like its CDN this keeps the answers. */
 type Load = (file: string) => Promise<Record<string, unknown>>;
 type Answer = { status: number; headers: [string, string][]; body: Buffer };
@@ -40,7 +54,7 @@ const api: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [version, address, api],
+  plugins: [version, address, ahead, api],
   define: { __BUILD__: JSON.stringify(build) },
   server: { port: 5173, strictPort: true },
   preview: { port: 4173, strictPort: true },

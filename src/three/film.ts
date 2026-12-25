@@ -1,5 +1,6 @@
 // The camera of the scene on PCs: light in full range, lens blur behind Yura, glow of lamps, soft contact shadows, film colour and grain.
 import { DepthTexture, HalfFloatType, LinearFilter, Matrix4, Mesh, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, UnsignedByteType, Vector2, WebGLRenderTarget, type PerspectiveCamera, type Texture, type TextureDataType, type WebGLRenderer } from 'three';
+import { prepare } from './prepare.ts';
 
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 const VIEW = /* glsl */ `uniform mat4 uInv; uniform sampler2D tDepth; vec3 viewAt(vec2 uv) { vec4 p = uInv * vec4(vec3(uv, texture2D(tDepth, uv).r) * 2. - 1., 1.); return p.xyz / p.w; }`;
@@ -78,6 +79,13 @@ export class Film {
     this.mGauss = m(GAUSS, { tCol: { value: null }, uDir: { value: new Vector2() } });
     this.mLast = m(LAST, { ...C, tCol: { value: this.main.texture }, tSoft: { value: this.soft.texture }, tAo: { value: this.even.texture }, tG1: { value: this.q[0].texture }, tG2: { value: this.e[0].texture }, uHalf: this.hpx, uT: { value: 0 }, uGlow: { value: 0.5 }, uAo: { value: 1 }, uGrain: { value: 0.03 } });
   }
+  /** the programs of all steps, before the first picture */
+  async prepare(): Promise<void> {
+    const all: [ShaderMaterial, WebGLRenderTarget | null][] = [[this.mAo, this.ao], [this.mEven, this.even], [this.mHalf, this.half], [this.mBlur, this.fill], [this.mFill, this.soft], [this.mBright, this.q[0]], [this.mGauss, this.q[1]], [this.mLast, null]];
+    for (const [mat, to] of all) await prepare(new Mesh(this.quad.geometry, mat), this.c, { scene: this.s, as: (f) => { const was = this.r.getRenderTarget(); this.r.setRenderTarget(to); try { f(); } finally { this.r.setRenderTarget(was); } } });
+  }
+  /** what the scene is drawn into: programs are made for it */
+  get target(): WebGLRenderTarget { return this.main; }
   size(w: number, h: number): void {
     const W = Math.max(8, Math.round(w)), H = Math.max(8, Math.round(h)), d = (k: number) => [Math.max(4, Math.round(W / k)), Math.max(4, Math.round(H / k))] as const;
     if (this.main.width === W && this.main.height === H) return;

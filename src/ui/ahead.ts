@@ -33,7 +33,7 @@ export const fromKyiv = (): boolean => !hasPos() && (Date.now() < START || (live
 /** Rows of the sign: one or two towns, the next checkpoint, Nordkapp. */
 export function ahead(max = 4): Ahead[] {
   const n = numbers(), out: Ahead[] = [];
-  if ((!n.ready && !fromKyiv()) || n.finished) return out;
+  if ((!n.ready && !fromKyiv()) || n.finished || live.planner.waiting) return out;
   if (n.cp) out.push({ name: n.cp.name, km: n.cp.km, cp: n.cp.num, fin: n.rem - n.cp.km });
   if (n.cp && n.cp.i !== LAST) out.push({ name: R[LAST].name, km: n.rem, cp: R[LAST].cp, fin: 0 });
   const t = towns().map((x) => ({ ...x, km: n.rem - x.fin })).filter((x) => x.km > 6 && !out.some((o) => o.name === x.name || Math.abs(o.km - x.km) < 12)).sort((a, b) => a.km - b.km);

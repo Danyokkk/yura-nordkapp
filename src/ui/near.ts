@@ -1,4 +1,5 @@
 // The «Поруч» view: loads the 3D world only when it is needed, feeds it with live data, handles fingers and mouse.
+import { bare } from '../core/device.ts';
 import { on, setFollow } from '../live.ts';
 import { ahead } from './ahead.ts';
 import { $, calm, h, put } from './dom.ts';
@@ -21,19 +22,25 @@ const box = $('world');
 /** words and buttons of this view: they lie above the veil, the scene below it */
 const ui = h('<div class="near-ui" hidden></div>'); document.querySelector('.scrim')!.after(ui);
 
-const note = (goal: boolean): void => { const p = ui.querySelector('.near-note'); if (p) put(p, goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : 'Погода, світло й відстані справжні, дорога й ліс домальовані.'); };
+/** what is real in this picture and what is drawn */
+const note = (goal: boolean, room: '' | 'fuel' | 'room'): void => {
+  const p = ui.querySelector('.near-note'); if (!p) return;
+  put(p, goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? `Погода, світло й годинник справжні, ${room === 'fuel' ? 'заправка' : 'кімната'} і їжа домальовані.` : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');
+};
 /** Loads three.js and the models once. */
 function make(): Promise<World> {
   return (making ??= (async () => {
     const [{ World }, { gl, onBack }, { cond }, { lie, uncover }] = await Promise.all([import('../three/world.ts'), import('../three/gl.ts'), import('../three/cond.ts'), import('../three/thaw.ts')]);
-    const w = new World(); canvas = gl().domElement;
+    const w = await World.make(); canvas = gl().domElement;
     feed = () => {
-      const c = cond(); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); note(c.goal);
-      const d = c.sun.alt < -1.5; if (d !== dark) { dark = d; inked(); }
+      const c = cond(); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      const d = w.indoor || c.sun.alt < -1.5; if (d !== dark) { dark = d; inked(); }
     };
-    on(['fix', 'weather', 'road', 'place'], () => { if (open) feed(); }); setInterval(() => { if (open) feed(); }, 20e3); onBack(() => { if (open) feed(); });
+    on(['fix', 'weather', 'road', 'place'], () => { if (open) feed(); }); setInterval(() => { if (open) feed(); }, 20e3); onBack(() => { if (open) feed(); }); w.changed = () => { if (open) feed(); };
     { const c = cond(); lie(c.load, c.snow); }
-    await Promise.all([w.ready, Promise.race([uncover(), new Promise((r) => setTimeout(r, 5000))])]);
+    const inside = cond().doing === 'rest' ? w.sit().catch((e) => { console.warn(e); return w.paved; }) : w.paved; // without the room he waits at the road
+    await Promise.all([w.ready, inside, Promise.race([uncover(), new Promise((r) => setTimeout(r, 5000))])]);
+    await w.warm(cond(), ahead(3));
     return (world = w);
   })().catch((e) => { making = null; throw e; }));
 }
@@ -60,8 +67,8 @@ function controls(cv: HTMLCanvasElement): void {
 const frame = (t: number): void => {
   if (!open) return;
   raf = requestAnimationFrame(frame);
-  const d = t - was; if (calm.matches && d < 90) return; // reduced motion: a slow slideshow instead of a film
-  was = t; world?.render(d);
+  const d = t - was, pause = bare ? 240 : calm.matches ? 90 : 0; if (d < pause || d < 0) return; // reduced motion, or the processor draws everything: a slow slideshow instead of a film
+  was = t; world?.render(d, pause);
 };
 export const fitNear = (): void => { if (open) world?.resize(innerWidth, innerHeight, pads()); };
 

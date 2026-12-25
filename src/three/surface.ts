@@ -58,26 +58,26 @@ const BOOT = TRACKS.slice(0, TRACKS.indexOf('float claw')) + /* glsl */ `
 void main() { vec2 e = vec2(1. / SIZE, 0.), m = (vP - .5) * METRES; float h = boot(m), hx = boot(m + e.xy * METRES), hy = boot(m + e.yx * METRES);
   gl_FragColor = vec4(.5 + clamp(vec2(hx - h, hy - h) / (e.x * METRES) / 1.6, -1., 1.) * .5, clamp(1. + h * 26., 0., 1.), 1.); }`;
 
-interface Bake { rt: WebGLRenderTarget; mat: ShaderMaterial }
-const done: Bake[] = [];
-function draw(b: Bake): void {
-  const r = gl(), was = r.getRenderTarget(), s = new Scene(), m = new Mesh(new PlaneGeometry(2, 2), b.mat); m.frustumCulled = false; s.add(m);
-  r.setRenderTarget(b.rt); r.render(s, new OrthographicCamera(-1, 1, 1, -1, 0, 1)); r.setRenderTarget(was); m.geometry.dispose();
-}
-function bake(frag: string, size: number, metres: number, wrap: Wrapping, defs: Record<string, string> = {}): Texture {
+interface Bake { rt: WebGLRenderTarget; board: Scene }
+const plans: Bake[] = [], eye = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+function into<T>(b: Bake, f: () => T): T { const r = gl(), was = r.getRenderTarget(); r.setRenderTarget(b.rt); try { return f(); } finally { r.setRenderTarget(was); } }
+const draw = (b: Bake): void => into(b, () => gl().render(b.board, eye));
+function plan(frag: string, size: number, metres: number, wrap: Wrapping, defs: Record<string, string> = {}): Texture {
   const rt = new WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, wrapS: wrap, wrapT: wrap, anisotropy: lite ? 4 : 12 });
   const mat = new ShaderMaterial({ vertexShader: 'varying vec2 vP; void main() { vP = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: frag, depthTest: false, depthWrite: false, toneMapped: false, defines: { SIZE: size.toFixed(1), METRES: metres.toFixed(6), ...defs } });
-  const b = { rt, mat }; done.push(b); draw(b); return rt.texture;
+  const m = new Mesh(new PlaneGeometry(2, 2), mat), board = new Scene(); m.frustumCulled = false; board.add(m); plans.push({ rt, board }); return rt.texture;
 }
-interface Surfaces { snow: Texture; asph: Texture; tracks: Texture; boot: Texture }
+interface Surfaces { snow: Texture; asph: Texture; tracks: Texture; boot: Texture; ready: Promise<void> }
 let all: Surfaces | null = null;
 export function surfaces(): Surfaces {
   if (all) return all;
-  onBack(() => done.forEach(draw));
-  const big = lite ? 512 : 1024;
-  return (all = {
-    snow: bake(SNOW, big, SNOW_M, RepeatWrapping), asph: bake(ASPH, big, ASPH_M, RepeatWrapping),
-    tracks: bake(TRACKS, big, TRAMPLE.size, ClampToEdgeWrapping, { ORG: `${(TRAMPLE.d + 5.15).toFixed(3)}, ${TRAMPLE.z.toFixed(3)}` }),
-    boot: bake(BOOT, 256, 0.4, ClampToEdgeWrapping),
-  });
+  const big = lite ? 512 : 1024, t = {
+    snow: plan(SNOW, big, SNOW_M, RepeatWrapping), asph: plan(ASPH, big, ASPH_M, RepeatWrapping),
+    tracks: plan(TRACKS, big, TRAMPLE.size, ClampToEdgeWrapping, { ORG: `${(TRAMPLE.d + 5.15).toFixed(3)}, ${TRAMPLE.z.toFixed(3)}` }),
+    boot: plan(BOOT, 256, 0.4, ClampToEdgeWrapping),
+  };
+  onBack(() => plans.forEach(draw));
+  // on a first visit the card needs up to three seconds to translate these programs: it does so on the side, while the models are loading
+  const ready = Promise.all(plans.map(async (b) => { await into(b, () => gl().compileAsync(b.board, eye)); draw(b); })).then(() => {});
+  return (all = { ...t, ready });
 }

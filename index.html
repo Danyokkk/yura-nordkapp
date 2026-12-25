@@ -23,6 +23,16 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<style>html { background: #0d1828; }</style>
+<script>
+// before the first picture: phones and weak computers take the short way in, and the server is asked at once where he is
+(function (d, n) {
+  var q = location.search;
+  if (/[?&]lite\b/.test(q) || (!/[?&]full\b/.test(q) && ((n.deviceMemory || 8) <= 4 || (n.hardwareConcurrency || 8) <= 4 || matchMedia('(pointer: coarse)').matches))) { d.setAttribute('data-lite', ''); d.removeAttribute('data-intro'); }
+  if (location.hash === '#poruch' || /[?&]obs=poruch\b/.test(q)) d.removeAttribute('data-intro'); // straight to him, without the flight
+  window.first = fetch('/api/now').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+})(document.documentElement, navigator);
+</script>
 <link rel="preload" href="/fonts/RoadUA-Bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/FixelText-Medium.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
@@ -40,7 +50,7 @@
   <button class="grab" id="grab" type="button" aria-label="Розгорнути панель"><span></span></button>
   <div class="scroll" id="scroll">
     <header class="say">
-      <h1 id="say">Юра їде автостопом із Києва на Нордкап без грошей</h1>
+      <h1 id="say">Юра їде автостопом із&nbsp;Києва на&nbsp;Нордкап: 7&nbsp;країн, 14&nbsp;днів, без грошей</h1>
       <p class="status" id="status" data-conn="wait"><i class="dot"></i><span id="status-t">Підключаюсь до його телефона…</span></p>
     </header>
     <div class="gantry" id="gantry">

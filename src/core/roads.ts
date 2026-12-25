@@ -73,6 +73,9 @@ export class RoadPlanner {
     this.onChange = onChange;
   }
 
+  /** the first answer about the roads is on its way: distances by the scheme would be replaced in a moment */
+  get waiting(): boolean { return !this.road && this.routing && Date.now() - this.lastReq < 8000; }
+
   private adoptWhole(g: RoadPt[], n: number, pos: LL): void {
     const s = nearest(g, pos[0], pos[1]), i = Math.max(1, s.i);
     this.doneRoad = g.slice(0, i);

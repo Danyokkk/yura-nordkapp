@@ -11,6 +11,8 @@ export interface RawPoint {
   lat: number; lon: number; at: number;
   /** what the phone itself reports; the original site did not use these */
   gpsKmh: number | null; heading: number | null; alt: number | null; steps: number | null;
+  /** the phone feels that it is in a vehicle. Alone this means little, right after a drive it means a red light or a jam */
+  car: boolean;
 }
 export type TrackerEvent = { type: 'point'; raw: RawPoint } | { type: 'hidden' } | { type: 'error' };
 
@@ -40,6 +42,7 @@ export function toEvent(d: any, now = Date.now()): TrackerEvent {
       heading: num(d.heading) && d.heading >= 0 ? d.heading : null,
       alt: num(d.altitude?.EGM96) ? d.altitude.EGM96 : null,
       steps: num(d.pedometerSteps) ? d.pedometerSteps : null,
+      car: d.activity === 'inVehicle',
     },
   };
 }

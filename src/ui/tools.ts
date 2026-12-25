@@ -26,7 +26,9 @@ const BASES: [Base, string, string][] = [
 ];
 
 export interface ToolActions { whole(): void; toYura(): void; share(): void; gpx?: boolean }
-export function initTools(view: LiveMap, act: ToolActions): void {
+let north: HTMLElement | null = null;
+/** The buttons stand there from the start; the map may come a moment later. */
+export function initTools(map: () => LiveMap | null, act: ToolActions): void {
   const nav = $('tools');
   const tool = (id: string, ic: string, name: string, f: () => void) => {
     const b = h<HTMLButtonElement>(`<button class="tool" id="${id}" type="button" aria-label="${name}">${icon(ic)}<span class="tip" aria-hidden="true">${name}</span></button>`);
@@ -39,6 +41,7 @@ export function initTools(view: LiveMap, act: ToolActions): void {
   nav.append(follow, tool('t-whole', 'whole', 'Весь маршрут', () => { setFollow(false); act.whole(); }));
 
   const layersBtn = tool('t-layers', 'layers', 'Шари карти', () => {
+    const view = map(); if (!view) return;
     const el = h(`<div class="pop" role="menu">${BASES.map(([b, n, bg]) => `<button type="button" role="menuitemradio" data-b="${b}" aria-checked="${view.base === b}"><i class="sw" style="background-image:${bg}"></i>${n}${icon('check', 20)}</button>`).join('')}<hr><button type="button" role="menuitemcheckbox" data-t aria-checked="${view.terrain}">${icon('mountain')}Рельєф у 3D${icon('check', 20)}</button></div>`);
     el.querySelectorAll<HTMLElement>('[data-b]').forEach((b) => b.addEventListener('click', () => {
       view.setBase(b.dataset.b as Base); view.syncTerrain();
@@ -51,9 +54,8 @@ export function initTools(view: LiveMap, act: ToolActions): void {
   });
   nav.append(layersBtn);
   if (hover.matches) {
-    const g = h('<div class="tool-group"></div>'), compass = tool('t-north', 'compass', 'Північ угору', () => view.map.easeTo({ bearing: 0, pitch: view.map.getPitch() > 5 && Math.abs(view.map.getBearing()) < 1 ? 0 : view.map.getPitch(), duration: 500 }));
-    g.append(tool('t-in', 'plus', 'Наблизити', () => view.map.zoomIn({ duration: 260 })), tool('t-out', 'minus', 'Віддалити', () => view.map.zoomOut({ duration: 260 })), compass);
-    view.map.on('rotate', () => { compass.querySelector<HTMLElement>('.ic')!.style.transform = `rotate(${-view.map.getBearing()}deg)`; });
+    const g = h('<div class="tool-group"></div>'), compass = north = tool('t-north', 'compass', 'Північ угору', () => { const m = map()?.map; m?.easeTo({ bearing: 0, pitch: m.getPitch() > 5 && Math.abs(m.getBearing()) < 1 ? 0 : m.getPitch(), duration: 500 }); });
+    g.append(tool('t-in', 'plus', 'Наблизити', () => map()?.map.zoomIn({ duration: 260 })), tool('t-out', 'minus', 'Віддалити', () => map()?.map.zoomOut({ duration: 260 })), compass);
     nav.append(g);
   }
   const more = tool('t-more', 'share', 'Поділитися і завантажити', () => {
@@ -69,4 +71,8 @@ export function initTools(view: LiveMap, act: ToolActions): void {
     openPop(more, el);
   });
   nav.append(more);
+}
+/** the needle of the compass follows the map */
+export function toolsFor(view: LiveMap): void {
+  view.map.on('rotate', () => { const i = north?.querySelector<HTMLElement>('.ic'); if (i) i.style.transform = `rotate(${-view.map.getBearing()}deg)`; });
 }

@@ -2,6 +2,7 @@
 // and the aurora oval for the current Kp. One mesh, one draw call; it fades into the vector map around zoom 5–6.
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import { subsolar } from '../core/sun.ts';
+import { DONE, PATIENCE } from './programs.ts';
 
 const FRAG = `#version 300 es
 precision highp float;
@@ -61,6 +62,8 @@ export class Earth implements CustomLayerInterface {
   private done!: () => void;
   private map: MlMap | null = null;
   private progs = new Map<string, Prog>();
+  /** given to the graphics card, not ready yet: the planet appears a moment later and the page does not wait */
+  private making = new Map<string, { p: WebGLProgram; at: number }>();
   private tex: WebGLTexture[] = [];
   /** when the pictures came, 0 before that */
   private born = 0;
@@ -69,13 +72,16 @@ export class Earth implements CustomLayerInterface {
   private count = 0;
   private small: boolean;
 
-  constructor(small: boolean) {
-    this.small = small;
+  /** the pictures are asked for only when the planet is really on screen */
+  private lazy: boolean; private load: (() => void) | null = null;
+
+  constructor(small: boolean, lazy = false) {
+    this.small = small; this.lazy = lazy;
     this.ready = new Promise((r) => { this.done = r; });
   }
 
   onAdd(map: MlMap, gl: WebGL2RenderingContext): void {
-    this.map = map; this.progs.clear(); this.tex = []; // may be added again after the graphics card was lost
+    this.map = map; this.progs.clear(); this.making.clear(); this.tex = []; // may be added again after the graphics card was lost
     const N = 128, M = 134, v: number[] = [], idx: number[] = [];
     for (let j = 0; j <= M; j++) {
       const y = j < 3 ? [-1.2, -0.35, -0.1][j] : j > M - 3 ? [1.1, 1.35, 2.2][j - M + 2] : (j - 3) / (M - 6);
@@ -89,8 +95,8 @@ export class Earth implements CustomLayerInterface {
     this.tex = [0, 1, 2, 3].map(() => { const t = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); return t; });
     gl.bindTexture(gl.TEXTURE_2D, null);
     const m = this.small ? '-m' : '';
-    const load = async (f: string) => createImageBitmap(await (await fetch(HOST + f + '.webp')).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    Promise.all(['day-world', 'day-eu' + m, 'lights-world', 'lights-eu' + m].map(load)).then((im) => {
+    const get = async (f: string) => createImageBitmap(await (await fetch(HOST + f + '.webp')).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    this.load = () => { this.load = null; void Promise.all(['day-world', 'day-eu' + m, 'lights-world', 'lights-eu' + m].map(get)).then((im) => {
       const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
       this.tex.forEach((t) => gl.deleteTexture(t)); this.born = performance.now();
       this.tex = im.map((b) => {
@@ -108,7 +114,8 @@ export class Earth implements CustomLayerInterface {
       gl.bindTexture(gl.TEXTURE_2D, null);
       map.triggerRepaint();
       this.done();
-    }).catch(() => { this.tex = []; map.triggerRepaint(); this.done(); }); // without the pictures the vector map shows instead
+    }).catch(() => { this.tex = []; map.triggerRepaint(); this.done(); }); }; // without the pictures the vector map shows instead
+    if (!this.lazy) this.load();
   }
 
   onRemove(_: MlMap, gl: WebGL2RenderingContext): void {
@@ -120,17 +127,18 @@ export class Earth implements CustomLayerInterface {
   private prog(gl: WebGL2RenderingContext, d: CustomRenderMethodInput['shaderData']): Prog | null {
     const had = this.progs.get(d.variantName);
     if (had) return had;
-    const sh = (t: number, src: string) => {
-      const s = gl.createShader(t)!;
-      gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
-      return s;
-    };
-    const p = gl.createProgram()!;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es\n${d.vertexShaderPrelude}\n${d.define}\nin vec2 a_pos; out vec2 v_m;\nvoid main(){ v_m = a_pos; gl_Position = projectTile(a_pos); }`));
-    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(p)); return null; }
+    let m = this.making.get(d.variantName);
+    if (!m) {
+      const sh = (t: number, src: string) => { const s = gl.createShader(t)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
+      const p = gl.createProgram()!;
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es\n${d.vertexShaderPrelude}\n${d.define}\nin vec2 a_pos; out vec2 v_m;\nvoid main(){ v_m = a_pos; gl_Position = projectTile(a_pos); }`));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(p);
+      this.making.set(d.variantName, m = { p, at: performance.now() });
+    }
+    if (gl.getExtension('KHR_parallel_shader_compile') && !gl.getProgramParameter(m.p, DONE) && performance.now() - m.at < PATIENCE) { this.map!.triggerRepaint(); return null; }
+    const p = m.p; this.making.delete(d.variantName); if (this.born) this.born = performance.now(); // it fades in from now on
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); this.tex = []; return null; } // the vector map shows instead
     const u: Prog['u'] = {};
     for (const n of ['u_projection_matrix', 'u_projection_fallback_matrix', 'u_projection_tile_mercator_coords', 'u_projection_clipping_plane', 'u_projection_transition', 'u_projection_tile_origin', 'u_projection_tile_origin_position',
       'u_dayW', 'u_dayE', 'u_litW', 'u_litE', 'u_sun', 'u_eu', 'u_alpha', 'u_kp', 'u_t', 'u_lift', 'u_in']) u[n] = gl.getUniformLocation(p, n);
@@ -143,6 +151,7 @@ export class Earth implements CustomLayerInterface {
     const gl = glAny as WebGL2RenderingContext, zoom = this.map!.getZoom();
     const alpha = Math.max(0, Math.min(1, (6.3 + this.hold - zoom) / 1.5));
     if (!this.on || alpha <= 0 || this.tex.length < 4) return;
+    this.load?.();
     const pr = this.prog(gl, args.shaderData);
     if (!pr) return;
     const d = args.defaultProjectionData, { u } = pr, sun = subsolar(this.time ?? Date.now()), r = Math.PI / 180;

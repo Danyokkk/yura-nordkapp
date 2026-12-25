@@ -4,6 +4,11 @@
 @font-face { font-family: 'Fixel'; src: url('/fonts/FixelText-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
 @font-face { font-family: 'Fixel'; src: url('/fonts/FixelText-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
 
+/* the same files under the names the map asks for: it draws its own letters and takes weight and slant from the name */
+@font-face { font-family: 'Fixel Medium'; src: url('/fonts/FixelText-Medium.woff2') format('woff2'); font-weight: 500; }
+@font-face { font-family: 'Fixel Semibold'; src: url('/fonts/FixelText-SemiBold.woff2') format('woff2'); font-weight: 600; }
+@font-face { font-family: 'Fixel Italic'; src: url('/fonts/FixelText-Medium.woff2') format('woff2'); }
+
 :root {
   --road: 'Road UA', 'Fixel', system-ui, sans-serif;
   --text: 'Fixel', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -35,8 +40,20 @@ input, select, textarea { font-size: 16px; }
 
 #space, #map, #world { position: fixed; inset: 0; width: 100%; height: 100%; }
 #map { background: transparent; }
+[data-lite]:not([data-far]) #map { background: var(--land); } /* phones start over the land, not in space */
 #map .maplibregl-canvas { outline-offset: -4px; }
-.maplibregl-map { font: inherit; }
+.maplibregl-map { font: inherit; overflow: hidden; -webkit-touch-callout: none; }
+/* what this page needs of the map library's own style sheet */
+.maplibregl-canvas { position: absolute; left: 0; top: 0; }
+.maplibregl-canvas-container.maplibregl-interactive { cursor: grab; user-select: none; -webkit-user-select: none; }
+.maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing; }
+.maplibregl-canvas-container.maplibregl-interactive.maplibregl-track-pointer { cursor: pointer; }
+.maplibregl-touch-zoom-rotate, .maplibregl-touch-zoom-rotate .maplibregl-canvas { touch-action: pan-x pan-y; }
+.maplibregl-touch-drag-pan, .maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: pinch-zoom; }
+.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan, .maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: none; }
+.maplibregl-marker { position: absolute; top: 0; left: 0; transition: opacity 0.2s; }
+.maplibregl-crosshair, .maplibregl-crosshair .maplibregl-interactive, .maplibregl-crosshair .maplibregl-interactive:active { cursor: crosshair; }
+.maplibregl-boxzoom { position: absolute; top: 0; left: 0; width: 0; height: 0; background: #fff; border: 2px dotted #202020; opacity: 0.5; }
 
 /* a veil of the map's own light under the words */
 .scrim { position: fixed; inset: 0; pointer-events: none; transition: opacity 0.6s; --veil: color-mix(in oklab, var(--land) 90%, transparent);
@@ -134,17 +151,17 @@ input, select, textarea { font-size: 16px; }
 .cp[data-state='next'] { background: var(--jacket); color: #1b0a02; box-shadow: inset 0 0 0 1.5px var(--jacket), inset 0 0 0 3px #1b0a02, 0 4px 10px -3px rgb(3 10 22 / 0.6); } .cp[data-state='next'] .cp-n { background: #1b0a02; color: #fff; }
 .cp-t { font-weight: 500; } .cp-t:empty { display: none; }
 [data-far] .cp:not([data-state='next'], [data-finish]) { padding-right: 4px; } [data-far] .cp:not([data-state='next'], [data-finish]) :is(.cp-name, .cp-t) { display: none; }
-.maplibregl-marker { will-change: auto; }
 
 .yura { position: relative; width: 0; height: 0; z-index: 3; }
 .yura-hit { position: absolute; left: -46px; top: -132px; width: 92px; height: 140px; border-radius: 20px; }
 .yura canvas, .yura img.body { position: absolute; pointer-events: none; }
-.yura img.body { left: 0; bottom: -8px; height: 150px; width: auto; max-width: none; transform: translateX(-50%); transition: opacity 0.3s var(--ease-out); } .yura[data-do='car'] img.body { height: 132px; bottom: -34px; } .yura[data-model] img.body { opacity: 0; }
+.yura img.body { left: 0; bottom: -8px; height: 150px; width: auto; max-width: none; transform: translateX(-50%); transition: opacity 0.3s var(--ease-out); } .yura[data-do='car'] img.body { height: 132px; bottom: -34px; } .yura[data-do='rest'] img.body { height: 176px; bottom: -11px; left: 38px; } .yura[data-model] img.body { opacity: 0; }
 .yura .ground { position: absolute; left: -46px; top: -46px; width: 92px; height: 92px; border-radius: 50%; transform: rotateX(var(--pitch, 0deg)); background: radial-gradient(circle, rgb(242 87 15 / 0.34), rgb(242 87 15 / 0) 68%); }
 .yura .ground::after { content: ''; position: absolute; inset: 20px; border-radius: 50%; border: 2.5px solid var(--jacket); animation: ping 2.6s var(--ease-out) infinite; }
 .yura[data-stale] .ground::after { animation: none; opacity: 0.35; border-color: #8494aa; }
 @keyframes ping { 0% { transform: scale(0.35); opacity: 0.95; } 100% { transform: scale(1.35); opacity: 0; } }
 .tag { position: absolute; left: 0; bottom: var(--tag-y, 150px); transform: translateX(-50%); display: flex; align-items: stretch; height: 32px; border-radius: 8px; overflow: hidden; white-space: nowrap; font: 700 16px/32px var(--road); color: #fff; background: #122033; box-shadow: 0 6px 16px -6px rgb(3 10 22 / 0.7); }
+.yura[data-do='rest'] .tag { margin: 0 0 20px 34px; } [data-far] .yura .tag { margin: 0; }
 [data-far] .tag { left: auto; right: 32px; bottom: auto; top: -16px; transform: none; } [data-far] .yura[data-right] .tag { right: auto; left: 32px; } [data-far] .yura[data-short] .tag span, [data-far] .yura[data-tight] .tag { display: none; } [data-far] .yura .fig, [data-far] .yura-hit { display: none; }
 [data-far] .yura::after { content: ''; position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--jacket); border: 3px solid #fff; box-shadow: 0 3px 9px rgb(3 10 22 / 0.6); }
 .tag b { font-weight: 700; padding: 0 10px 0 11px; } .tag span { padding: 0 9px; background: #22344d; font-variant-numeric: tabular-nums; } .tag span + span { border-left: 1px solid #3d506c; } .tag span:empty { display: none; }
@@ -184,7 +201,7 @@ input, select, textarea { font-size: 16px; }
 .live { display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: 5px; background: #e91916; font: 700 13px/1 var(--road); color: #fff; }
 .views { display: inline-flex; align-items: center; gap: 5px; color: #dfe2ea; } .views .ic { width: 17px; height: 17px; }
 .tv-screen { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; background: #000 center/cover no-repeat; }
-.tv-wait { background: #000 center/cover no-repeat; } .tv iframe { display: block; width: 100%; height: 300px; border: 0; background: transparent; }
+.tv-wait { background: #000 center/cover no-repeat; } .tv iframe { display: block; width: 100%; height: 300px; border: 0; background: transparent; color-scheme: light; /* like Twitch's page: otherwise the browser paints it white until the player is there */ }
 .tv-play { position: absolute; inset: 0; display: grid; place-items: center; } .tv-play span { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px 0 13px; border-radius: 10px; background: #fff; color: #14101f; font: 700 16px/1 var(--road); transition: transform 0.14s var(--ease-out); } .tv-play:active span { transform: scale(0.97); }
 
 .nojs { position: fixed; inset: auto 24px 24px; padding: 16px; background: #fff; color: #122033; border-radius: 12px; z-index: 50; }
@@ -292,7 +309,6 @@ input, select, textarea { font-size: 16px; }
   .tv[data-state='play'] { left: 0; right: 0; top: 0; width: 100%; border-radius: 0; padding-top: var(--sat); z-index: 12; } .tv[data-state='play'] iframe { height: max(300px, 56.25vw); }
   [data-tv='play'] .seg, [data-tv='play'] .tools { top: calc(354px + var(--sat)); }
   .toast { bottom: calc(320px + var(--sab)); }
-  .yura { --k: 0.82; }
 }
 /* a phone held sideways: the sheet stands on the left, everything else on the right */
 @media (max-width: 899px) and (orientation: landscape) and (max-height: 480px) {

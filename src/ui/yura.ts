@@ -3,7 +3,8 @@ import { Marker } from 'maplibre-gl';
 import { NAME } from '../core/config.ts';
 import { dist } from '../core/route.ts';
 import { fmtDeg } from '../core/format.ts';
-import { doing, hasPos, heading, isFresh, live, pos } from '../live.ts';
+import { picture } from '../core/doing.ts';
+import { doing, hasPos, heading, isFresh, live, pos, scene, standing } from '../live.ts';
 import type { LiveMap } from '../map/map.ts';
 import { calm, h, put } from './dom.ts';
 
@@ -15,6 +16,8 @@ export class YuraMarker {
   private from: [number, number]; private to: [number, number];
   private t0 = 0; private dur = 0; private raf = 0; private lastFix = 0; private shown = false;
   onMove: () => void = () => {};
+  /** out of the visitor's sight: his figure is not drawn then */
+  away = false;
 
   constructor(view: LiveMap) {
     this.view = view;
@@ -22,6 +25,7 @@ export class YuraMarker {
     this.marker = new Marker({ element: this.el, anchor: 'center', opacityWhenCovered: '0', subpixelPositioning: true }).setLngLat([this.at[1], this.at[0]]);
     view.map.on('pitch', () => this.el.style.setProperty('--pitch', Math.min(75, view.map.getPitch()) + 'deg'));
     this.el.style.setProperty('--pitch', view.map.getPitch() + 'deg');
+    new IntersectionObserver(([e]) => { this.away = !e.isIntersecting; }, { rootMargin: '120px' }).observe(this.el.querySelector('.yura-hit')!);
     let last = 0; view.map.on('move', () => { const t = performance.now(); if (t - last > 90) { last = t; this.side(); } }); view.map.on('moveend', () => this.side());
   }
   /** Seen from far away his name stands beside the point: on the side with room, without speed and temperature when both sides are narrow, not at all when it would touch a panel. */
@@ -41,8 +45,8 @@ export class YuraMarker {
   /** A ready picture instead of the 3D figure: for saved data, a slow network or a device that cannot draw it. */
   picture(): void { if ('model' in this.el.dataset || this.el.querySelector('img.body')) return; this.el.querySelector('.fig')!.prepend(h('<img class="body" alt="" decoding="async">')); this.dress(); }
   private dress(): void {
-    const i = this.el.querySelector<HTMLImageElement>('img.body'), d = doing(); if (!i || 'model' in this.el.dataset) return;
-    const src = `/img/${d === 'car' ? 'car-34' : d === 'walk' ? 'yura-stand-s' : 'yura-hitch-s'}.webp`; if (i.getAttribute('src') !== src) i.src = src;
+    const i = this.el.querySelector<HTMLImageElement>('img.body'), s = scene(); if (!i || 'model' in this.el.dataset) return;
+    const n = picture(s, standing()), src = `/img/${n}${n === 'car-34' ? '' : '-s'}.webp`; if (i.getAttribute('src') !== src) i.src = src;
   }
 
   /** true while the user is moving the map with their own hands */
@@ -54,7 +58,7 @@ export class YuraMarker {
     const p = pos(), now = Date.now();
     this.el.toggleAttribute('data-stale', !isFresh(now));
     this.el.dataset.do = doing(now);
-    put(this.el.querySelector('.v'), isFresh(now) && live.speed != null && doing(now) !== 'stand' ? `${Math.round(live.speed)}\u00a0км/\u2060год` : '');
+    put(this.el.querySelector('.v'), isFresh(now) && live.speed != null && (doing(now) === 'car' || doing(now) === 'walk') ? `${Math.round(live.speed)}\u00a0км/\u2060год` : '');
     put(this.el.querySelector('.t'), live.weather ? fmtDeg(live.weather.temp) : '');
     this.side(); this.dress();
     if (p[0] === this.to[0] && p[1] === this.to[1]) return;
@@ -67,7 +71,7 @@ export class YuraMarker {
     cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.step);
   }
   private step = (t: number): void => {
-    const k = Math.min(1, (t - this.t0) / this.dur);
+    const k = Math.max(0, Math.min(1, (t - this.t0) / this.dur)); // the first frame can be older than the start
     this.place([this.from[0] + (this.to[0] - this.from[0]) * k, this.from[1] + (this.to[1] - this.from[1]) * k]);
     if (live.st.follow && !this.busy()) {
       // move the map only when it is visible: at least a pixel. Saves the battery

@@ -1,7 +1,7 @@
 // The 3D map: globe from space, winter style lit by the real sun, terrain, the three route lines, checkpoints, temperatures.
-import { GPUInitializationError, Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, type LngLatBoundsLike, type LngLatLike, type MapMouseEvent, type PaddingOptions } from 'maplibre-gl';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import { GPUInitializationError, Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, type LngLatBoundsLike, type LngLatLike, type MapMouseEvent, type PaddingOptions, type VectorTileSource } from 'maplibre-gl';
+import { TILES } from '../core/config.ts';
+import { bare, lite } from '../core/device.ts';
 import { LAST, R, dist } from '../core/route.ts';
 import type { Lines } from '../core/roads.ts';
 import type { TrackPt } from '../core/track.ts';
@@ -9,7 +9,9 @@ import { fmtDeg } from '../core/format.ts';
 import type { TempPoint } from '../data/weather.ts';
 import { Earth } from './earth.ts';
 import { palette, type Palette } from './palette.ts';
+import { Programs } from './programs.ts';
 import { ABOVE_EARTH, layers, sky, style, type Base } from './style.ts';
+import { workerUrl } from './worker.ts';
 
 setWorkerUrl(workerUrl);
 
@@ -25,7 +27,9 @@ const lineOf = (pts: ArrayLike<number>[]) => ({
   features: pts.length > 1 ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: pts.map((p) => [p[1], p[0]]) } }] : [],
 });
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
-export const mobileGpu = () => matchMedia('(pointer: coarse)').matches || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+/** pixels of the map for one pixel of the page: sharp where the chip can do it */
+const sharp = (): number => Math.min(devicePixelRatio, bare ? 1 : !lite ? 2.5 : matchMedia('(pointer: coarse)').matches ? 2 : 1.5);
+const GROUND = 'yuraGround';
 
 export interface CpInfo { i: number; state: 'done' | 'next' | 'ahead'; temp: number | null }
 
@@ -33,27 +37,33 @@ export class LiveMap {
   map: MlMap;
   earth: Earth;
   base: Base = 'winter';
-  terrain = true;
+  /** hills in 3D: the visitor's choice, otherwise only where the graphics card does it easily */
+  terrain = !lite;
+  /** the shading of the hills comes last: roads and names are more important */
+  private hills = false;
   pal: Palette;
   pads: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
   /** the style is parsed and layers can be changed */
   loaded: Promise<void>;
   private isLoaded = false;
+  private programs: Programs;
+  private tiles: string | null;
   private cps = new Map<number, Marker>();
   private pending = new Map<string, unknown>();
   onCheckpoint: (i: number, el: HTMLElement) => void = () => {};
 
-  constructor(container: HTMLElement, alt: number, cloud: number, opt: { center: LngLatLike; zoom: number; pitch: number; bearing: number }) {
+  constructor(container: HTMLElement, alt: number, cloud: number, opt: { center: LngLatLike; zoom: number; pitch: number; bearing: number }, tiles: string | null) {
     this.pal = palette(alt, cloud);
-    const small = mobileGpu();
-    this.earth = new Earth(small);
+    try { const t = localStorage.getItem(GROUND); if (t) this.terrain = t === '1'; } catch { /* private mode */ }
+    this.earth = new Earth(lite, lite); this.tiles = tiles;
     this.map = new MlMap({
-      container, style: style(this.pal, this.base), ...opt, locale: LOCALE,
+      container, style: style(this.pal, this.base, { tiles, small: lite, hills: false }), ...opt, locale: LOCALE,
       attributionControl: false, maplibreLogo: false, maxPitch: 78, minZoom: 1.2, maxZoom: 17.5, renderWorldCopies: false, fadeDuration: 180,
-      canvasContextAttributes: { antialias: !small, powerPreference: 'high-performance' },
-      pixelRatio: Math.min(devicePixelRatio, small ? 2 : 2.5), dragRotate: true, pitchWithRotate: true, maxTileCacheZoomLevels: 4, cancelPendingTileRequestsWhileZooming: true,
+      canvasContextAttributes: { antialias: !lite, powerPreference: 'high-performance' },
+      pixelRatio: sharp(), dragRotate: true, pitchWithRotate: true, maxTileCacheZoomLevels: 4, cancelPendingTileRequestsWhileZooming: true,
       reduceMotion: undefined,
     });
+    this.programs = new Programs(this.map);
     this.map.touchZoomRotate.enable();
     this.map.touchPitch.enable();
     this.loaded = new Promise((done) => {
@@ -68,19 +78,22 @@ export class LiveMap {
     });
     // the map brings its own layers back after the graphics card was taken away, the planet is mine
     this.map.on('webglcontextrestored', () => {
-      const again = (): void => { try { if (!this.map.getLayer('earth')) this.map.addLayer(this.earth, ABOVE_EARTH); this.repaint(); this.syncTerrain(); this.map.triggerRepaint(); } catch { this.map.once('idle', again); } };
+      this.programs.watch();
+      // the 3D ground keeps pictures of its tiles: it rises again when the tiles are complete, not before
+      const again = (): void => { try { if (this.map.getTerrain()) this.map.setTerrain(null); if (!this.map.getLayer('earth')) this.map.addLayer(this.earth, ABOVE_EARTH); this.repaint(); void this.still(9000).then(() => this.syncTerrain()); this.map.triggerRepaint(); } catch { this.map.once('idle', again); } };
       again();
     });
-    this.pace(Math.min(devicePixelRatio, small ? 2 : 2.5));
+    this.pace(sharp());
     this.map.on('movestart', (e) => { if ((e as { originalEvent?: unknown }).originalEvent) this.again = null; }); // the visitor took over
     // terrain only near the ground: from far away it is invisible and costs frames
     this.map.on('zoomend', () => this.syncTerrain());
     this.map.on('zoom', () => container.toggleAttribute('data-far', this.map.getZoom() < 4.7));
     container.toggleAttribute('data-far', opt.zoom < 4.7);
     // street tiles are blocked in some networks: fall back to Esri streets, as the original did
-    let osmErr = 0;
+    let osmErr = 0, omtErr = tiles ? 0 : 9;
     this.map.on('error', (e) => {
       const src = (e as unknown as { sourceId?: string }).sourceId;
+      if (src === 'omt' && ++omtErr === 3) (this.map.getSource('omt') as VectorTileSource | undefined)?.setUrl(TILES); // the address was too old: ask for the current one
       if (src === 'osm' && ++osmErr === 3 && this.base === 'osm') { this.map.setLayoutProperty('osm', 'visibility', 'none'); this.map.setLayoutProperty('streets', 'visibility', 'visible'); }
     });
   }
@@ -155,7 +168,7 @@ export class LiveMap {
   }
   private shown = new Map<string, string>();
   private repaint(): void {
-    for (const l of layers(this.pal, this.base)) {
+    for (const l of layers(this.pal, this.base, this.hills)) {
       if (l.id === 'ghost' || !this.map.getLayer(l.id)) continue;
       for (const [group, set] of [['paint', 'setPaintProperty'], ['layout', 'setLayoutProperty']] as const) {
         for (const [k, v] of Object.entries((l as unknown as Record<string, object>)[group] ?? {})) {
@@ -175,7 +188,12 @@ export class LiveMap {
     void this.loaded.then(() => { this.earth.on = b === 'winter'; this.repaint(); this.map.triggerRepaint(); });
   }
 
-  /** A slow graphics card gets fewer pixels, so flights and fingers stay smooth. */
+  /** The relief appears when everything else is drawn. */
+  showHills(): void { if (this.hills || bare) return; this.hills = true; void this.loaded.then(() => this.repaint()); }
+  /** Resolves when every tile in sight is drawn, at the latest after ms. */
+  still(ms: number): Promise<void> { return new Promise((r) => { const t = setTimeout(r, ms), look = (): void => { if (this.programs.pending) this.map.once('idle', look); else { clearTimeout(t); r(); } }; void this.loaded.then(() => this.map.once('idle', look)); }); }
+
+  /** A slow graphics card gets fewer pixels and, when that is not enough, flat ground, so flights and fingers stay smooth. */
   private pace(full: number): void {
     let n = 0, sum = 0, was = 0, k = 1;
     this.map.on('render', () => {
@@ -183,15 +201,22 @@ export class LiveMap {
       if (k < 0.5 || d > 500 || !this.map.isMoving()) return;
       sum += d; if (++n < 50) return;
       const avg = sum / n; n = sum = 0;
-      if (avg > 38) { k *= 0.72; const px = Math.max(0.85, full * k); if (px < this.map.getPixelRatio()) this.map.setPixelRatio(px); }
+      if (avg > 38) { k *= 0.72; const px = Math.max(0.85, full * k); if (px < this.map.getPixelRatio()) this.map.setPixelRatio(px); if (k < 0.6 && this.map.getTerrain()) { this.terrain = false; this.map.once('moveend', () => this.syncTerrain()); } }
     });
   }
   syncTerrain(): void {
     if (!this.isLoaded || !this.map.getSource('dem')) return; // while the graphics card is away the map has no sources
-    const want = this.terrain && this.base !== 'osm' && this.map.getZoom() > 7.2, has = !!this.map.getTerrain();
-    if (want !== has) this.map.setTerrain(want ? { source: 'dem', exaggeration: 1.5 } : null);
+    if (this.opening) return; // turning the ground on takes the graphics card a moment, never during the opening flight
+    const wanted = (): boolean => this.terrain && !this.opening && this.base !== 'osm' && this.map.getZoom() > 7.2, want = wanted();
+    if (want === !!this.map.getTerrain() || (want && this.raising)) return;
+    if (!want) { this.map.setTerrain(null); return; }
+    this.raising = true;
+    void this.programs.prepare(true, false).then(() => { this.raising = false; if (wanted() && !this.map.getTerrain() && this.map.getSource('dem')) this.map.setTerrain({ source: 'dem', exaggeration: 1.5 }); });
   }
-  setTerrain(on: boolean): void { this.terrain = on; this.syncTerrain(); }
+  private raising = false;
+  /** Everything is on the screen: now what the map needs close to the ground, so that coming closer does not stop. */
+  readyBelow(): Promise<void> { return this.programs.prepare(this.terrain && this.base !== 'osm', true); }
+  setTerrain(on: boolean): void { this.terrain = on; try { localStorage.setItem(GROUND, on ? '1' : '0'); } catch { /* fine */ } this.syncTerrain(); }
 
   /** the part of the screen that nothing covers */
   setPads(p: PaddingOptions, animate = true): void {
@@ -236,7 +261,7 @@ export class LiveMap {
   }
   /** Asks for the tiles around the landing point in advance, while the globe is still on screen. */
   warm(at: [number, number], from: number, to: number): void {
-    const t = (this.map.getSource('omt') as unknown as { tiles?: string[] } | undefined)?.tiles?.[0];
+    const t = this.tiles ?? (this.map.getSource('omt') as unknown as { tiles?: string[] } | undefined)?.tiles?.[0];
     if (!t) return;
     const s = Math.sin((at[0] * Math.PI) / 180), fx = at[1] / 360 + 0.5, fy = 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
     for (let z = from; z <= to; z++) {

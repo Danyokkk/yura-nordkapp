@@ -1,8 +1,15 @@
+import { TILES } from '../core/config.ts';
 import { LANDS, dist, type Land } from '../core/route.ts';
+import type { Place } from './names.ts';
+
+export type { Place };
 
 type Ring = [number, number][];
-let shapes: Record<string, Ring[]> | null = null;
-export async function loadLands(): Promise<Record<string, Ring[]>> {
+export type Shapes = Record<string, Ring[]>;
+let shapes: Shapes | null = null;
+/** the server brings the borders itself */
+export const useShapes = (s: Shapes): void => { shapes = s; };
+export async function loadLands(): Promise<Shapes> {
   shapes ??= await fetch(`/data/lands.json?v=${__BUILD__}`).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   return shapes!;
 }
@@ -26,65 +33,16 @@ export function landAt(lat: number, lon: number): Land | null {
   return best;
 }
 
-/** Ukrainian names for places on the way north that OpenStreetMap has only in the local language. */
-export const NAMES_UK: Record<string, string> = {
-  'Umeå': 'Умео', 'Skellefteå': 'Шеллефтео', 'Piteå': 'Пітео', 'Luleå': 'Лулео', Kalix: 'Калікс', Haparanda: 'Гапаранда', Boden: 'Буден',
-  'Härnösand': 'Гернесанд', 'Örnsköldsvik': 'Ерншельдсвік', Kramfors: 'Крамфорс', 'Timrå': 'Тімро', Hudiksvall: 'Гудіксвалль', 'Söderhamn': 'Седергамн',
-  'Gävle': 'Євле', 'Övertorneå': 'Евертурнео', Pajala: 'Паяла', Kiruna: 'Кіруна', 'Gällivare': 'Єлліваре', Jokkmokk: 'Йоккмокк',
-  Tornio: 'Торніо', Kemi: 'Кемі', Oulu: 'Оулу', Rovaniemi: 'Рованіємі', 'Kemijärvi': 'Кеміярві', 'Sodankylä': 'Соданкюля', Ivalo: 'Івало', Inari: 'Інарі',
-  Utsjoki: 'Утсйокі', Karigasniemi: 'Карігасніємі', 'Kittilä': 'Кіттіля', Muonio: 'Муоніо', Pello: 'Пелло', Kaamanen: 'Каманен',
-  Karasjok: 'Карасйок', 'Kárášjohka - Karasjok': 'Карасйок', Lakselv: 'Лаксельв', 'Leavdnja - Lakselv': 'Лаксельв', Olderfjord: 'Ольдерфьорд',
-  Skaidi: 'Скайді', Hammerfest: 'Гаммерфест', Alta: 'Алта', Kautokeino: 'Кеутукейну', 'Honningsvåg': 'Гоннінгсвог', 'Tana bru': 'Тана-Бру',
-  'Kirkenes': 'Кіркенес', 'Vadsø': 'Вадсе', 'Skarsvåg': 'Скарсвог', 'Nordkapp': 'Нордкап', 'Tromsø': 'Тромсе',
-};
-
-export interface Place { name: string; kind: 'city' | 'town' | 'village'; km: number; road: string | null }
-let tilesUrl: string | null = null;
-let last: { lat: number; lon: number; place: Place | null } | null = null;
+let last: { lat: number; lon: number; place: Place | null } | null = null, tilesUrl: string | null = null;
+/** the server has already looked around this place */
+export function knownPlace(lat: number, lon: number, place: Place | null, tiles: string | null): void { tilesUrl ??= tiles; if (place) last = { lat, lon, place }; }
 
 /** Nearest known town and the road he is on, read from the same vector tiles the map uses. */
 export async function placeNear(lat: number, lon: number): Promise<Place | null> {
   if (last && dist(last.lat, last.lon, lat, lon) < 0.4) return last.place;
-  const [{ VectorTile }, { PbfReader }] = await Promise.all([import('@mapbox/vector-tile'), import('pbf')]);
-  tilesUrl ??= (await (await fetch('https://tiles.openfreemap.org/planet')).json()).tiles[0] as string;
-  const tile = async (z: number) => {
-    const n = 2 ** z, s = Math.sin((lat * Math.PI) / 180);
-    const x = Math.floor(((lon + 180) / 360) * n), y = Math.floor((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n);
-    const r = await fetch(tilesUrl!.replace('{z}', '' + z).replace('{x}', '' + x).replace('{y}', '' + y));
-    if (!r.ok) throw Error('tile ' + r.status);
-    return { t: new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer()))), x, y, z };
-  };
-  let best: Place | null = null, score = Infinity;
-  for (const z of [9, 7]) {
-    const a = await tile(z), L = a.t.layers.place;
-    for (let i = 0; i < (L?.length ?? 0); i++) {
-      const f = L.feature(i), p = f.properties as Record<string, string>, kind = p.class;
-      if (kind !== 'city' && kind !== 'town' && kind !== 'village') continue;
-      const [lo, la] = (f.toGeoJSON(a.x, a.y, a.z).geometry as unknown as { coordinates: [number, number] }).coordinates;
-      const km = dist(lat, lon, la, lo), latin = p['name:latin'] || p.name, uk = p['name:uk'] || NAMES_UK[latin];
-      // a big town 12 km away says more than a village 3 km away, and a name in Ukrainian is easier to read
-      const s = km / (kind === 'city' ? 4 : kind === 'town' ? 2.5 : 1) + (uk ? 0 : 4);
-      if (latin && s < score) { score = s; best = { name: uk || latin, kind, km, road: null }; }
-    }
-    if (best) break;
-  }
-  try {
-    const b = await tile(12), N = b.t.layers.transportation_name, k = Math.cos((lat * Math.PI) / 180);
-    let m = 180, ref: string | null = null;
-    for (let i = 0; i < (N?.length ?? 0); i++) {
-      const f = N.feature(i), p = f.properties as Record<string, string>;
-      if (!p.ref || !/motorway|trunk|primary|secondary/.test(p.class)) continue;
-      const g = f.toGeoJSON(b.x, b.y, b.z).geometry as any;
-      if (g.type !== 'LineString' && g.type !== 'MultiLineString') continue; // shields are points without a line
-      for (const l of g.type === 'MultiLineString' ? g.coordinates : [g.coordinates]) for (let j = 1; j < l.length; j++) {
-        const ax = (l[j - 1][0] - lon) * k, ay = l[j - 1][1] - lat, dx = (l[j][0] - l[j - 1][0]) * k, dy = l[j][1] - l[j - 1][1];
-        const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
-        const d = Math.hypot(ax + dx * t, ay + dy * t) * 111200;
-        if (d < m) { m = d; ref = p.ref; }
-      }
-    }
-    if (best && ref) best.road = ref.split(';')[0].replace(/\s+/g, '\u00a0');
-  } catch { /* no road number, not a problem */ }
-  last = { lat, lon, place: best };
-  return best;
+  const { placeAt, tilesFrom } = await import('./around.ts');
+  tilesUrl ??= (await (await fetch(TILES)).json()).tiles[0] as string;
+  const place = await placeAt(tilesFrom(tilesUrl), lat, lon);
+  last = { lat, lon, place };
+  return place;
 }

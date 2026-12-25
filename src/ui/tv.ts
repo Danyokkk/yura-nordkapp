@@ -1,8 +1,9 @@
-// The small live screen. On a computer the muted Twitch player starts by itself while he is live; on a phone the preview opens it.
+// The small live screen. On a computer the muted Twitch player starts by itself while he is live, after the map is done; on a phone the preview opens it.
 // Twitch rules: at least 400x300, visible, nothing on top of it, so all our controls sit in the bar above.
 import { TWITCH } from '../core/config.ts';
+import { small, thrifty } from '../core/device.ts';
 import { km } from '../core/format.ts';
-import { channelUrl, stream, thumbUrl } from '../data/twitch.ts';
+import { channelUrl, stream, thumb } from '../data/twitch.ts';
 import { $, h, put, wide } from './dom.ts';
 import { icon, twitchMark } from './icons.ts';
 
@@ -10,7 +11,9 @@ const KEY = 'yuraTv';
 let state: 'off' | 'thumb' | 'play' = 'off', built = '', closed = false;
 try { closed = sessionStorage.getItem(KEY) === 'closed'; } catch { /* private mode */ }
 const save = (v: boolean) => { closed = v; try { sessionStorage.setItem(KEY, v ? 'closed' : 'open'); } catch { /* fine */ } };
-const thrifty = () => (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection?.saveData === true || /2g|3g/.test((navigator as { connection?: { effectiveType?: string } }).connection?.effectiveType ?? '');
+/** the map is done: the player may start */
+let may = false;
+const alone = (): boolean => may && wide.matches && !closed && !small && !thrifty();
 
 const src = (muted: boolean) => `https://player.twitch.tv/?channel=${TWITCH}&parent=${encodeURIComponent(location.hostname)}&muted=${muted}&autoplay=true`;
 export const isPlaying = (): boolean => state === 'play';
@@ -22,9 +25,10 @@ export function closeTv(): void { save(true); state = stream.since ? 'thumb' : '
 
 export function updateTv(): void {
   if (!stream.since) { if (state === 'play' && stream.since === 0) state = 'off'; }
-  else if (state === 'off') state = wide.matches && !closed && !thrifty() ? 'play' : 'thumb';
+  else if (state === 'off') state = alone() ? 'play' : 'thumb';
   render(true);
 }
+export function letPlay(): void { may = true; if (state === 'thumb' && alone()) state = 'play'; updateTv(); }
 
 function render(muted = true): void {
   const box = $('tv');
@@ -44,7 +48,7 @@ function render(muted = true): void {
         const f = document.createElement('iframe');
         f.allow = 'autoplay; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.title = 'Прямий ефір Юри на Twitch'; f.src = src(muted);
         const w = h('<div class="tv-wait"></div>'); // the last frame of the stream while the player loads
-        w.style.backgroundImage = `url("${thumbUrl(640, 360)}")`;
+        w.style.backgroundImage = `url("${thumb()}")`;
         f.addEventListener('load', () => setTimeout(() => { w.style.backgroundImage = 'none'; }, 1500), { once: true });
         w.append(f); box.append(w);
       } else {
@@ -58,5 +62,5 @@ function render(muted = true): void {
   put(box.querySelector('.v'), stream.viewers == null ? '' : km(stream.viewers));
   box.querySelector<HTMLElement>('.views')?.toggleAttribute('hidden', stream.viewers == null);
   const s = box.querySelector<HTMLElement>('.tv-screen');
-  if (s) { const u = `url("${thumbUrl(640, 360)}")`; if (s.style.backgroundImage !== u) s.style.backgroundImage = u; }
+  if (s) { const u = `url("${thumb()}")`; if (s.style.backgroundImage !== u) s.style.backgroundImage = u; }
 }

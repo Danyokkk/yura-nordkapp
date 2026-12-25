@@ -45,6 +45,11 @@ export function fmtRange(a: number, b: number): string {
 }
 export const fmtWhen = (ms: number): string => dWhen.format(ms);
 export const fmtTime = (ms: number): string => dTime.format(ms);
+/** ms between UTC and the clocks of a time zone at that moment */
+export function zoneShift(tz: string, ms: number): number {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(ms).map((x) => [x.type, +x.value]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(ms / 6e4) * 6e4;
+}
 const tzFmt = new Map<string, Intl.DateTimeFormat>();
 export function fmtTimeIn(ms: number, tz: string): string {
   let f = tzFmt.get(tz);

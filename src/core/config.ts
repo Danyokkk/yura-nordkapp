@@ -31,6 +31,7 @@ export const PULL_MS = 5 * 60e3; // how often the open page asks the server for 
 export const TRACK_STEP = 0.1; // km between stored track points
 
 export const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
+export const TILES = 'https://tiles.openfreemap.org/planet'; // names the current address of the vector tiles
 export const WEATHER = 'https://api.open-meteo.com/v1/forecast';
 export const UPTIME = `https://decapi.me/twitch/uptime/${TWITCH}`;
 export const VIEWERS = `https://decapi.me/twitch/viewercount/${TWITCH}`;

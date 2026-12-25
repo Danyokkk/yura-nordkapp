@@ -5,15 +5,15 @@ import { rng } from './noise.ts';
 
 const BOX = lite ? new Vector3(16, 9, 16) : new Vector3(20, 10, 20), FAR = lite ? 2 : 3.2; // half of the flakes fill a wider space, so that it also snows in front of the forest
 const PLACE = /* glsl */ `
-uniform vec3 uBox, uDrift, uLampP, uAmb, uLampC; uniform float uTime, uH, uFar;
+uniform vec3 uBox, uDrift, uLampP, uAmb, uLampC; uniform float uTime, uH, uFar, uRoof;
 vec3 box(float k) { return k < .5 ? uBox : uBox * vec3(uFar, uFar * .6, uFar); }
 vec3 place(vec3 s, float k) { vec3 b = box(k), v = s * b + uDrift * mix(.75, 1.25, k); v.x += sin(uTime * (.6 + k) + k * 40.) * .35; v.z += cos(uTime * (.5 + k * .8) + k * 70.) * .35; return mod(v - cameraPosition, b) - b * .5 + cameraPosition; }
 vec3 lit(vec3 p) { vec3 d = p - uLampP; float r2 = dot(d, d), c = -d.y / sqrt(r2 + .001); return uAmb + uLampC * smoothstep(.62, .86, c) / (1. + r2 * .045); }
-float gate(vec3 p, float k) { vec3 q = abs(p - cameraPosition) / (box(k) * .5); return smoothstep(1., .78, max(max(q.x, q.y), q.z)) * smoothstep(.5, 1.7, length(p - cameraPosition)); }`;
+float gate(vec3 p, float k) { if (uRoof > .5 && (p.x < 1.45 || (uRoof > 1.5 && p.x > 4.9 && p.x < 12.9 && p.z > -2.6 && p.z < 16.2 && p.y < 4.55))) return 0.; vec3 q = abs(p - cameraPosition) / (box(k) * .5); return smoothstep(1., .78, max(max(q.x, q.y), q.z)) * smoothstep(.5, 1.7, length(p - cameraPosition)); }`;
 
 export class Fall {
   snow: Points; rain: LineSegments;
-  private u = { uBox: { value: BOX }, uDrift: { value: new Vector3() }, uLampP: { value: new Vector3(0, -99, 0) }, uAmb: { value: new Color() }, uLampC: { value: new Color(0, 0, 0) }, uTime: { value: 0 }, uH: { value: 800 }, uFar: { value: 1 }, uA: { value: 1 }, uV: { value: new Vector3() } };
+  private u = { uBox: { value: BOX }, uDrift: { value: new Vector3() }, uLampP: { value: new Vector3(0, -99, 0) }, uAmb: { value: new Color() }, uLampC: { value: new Color(0, 0, 0) }, uTime: { value: 0 }, uH: { value: 800 }, uFar: { value: 1 }, uRoof: { value: 0 }, uA: { value: 1 }, uV: { value: new Vector3() } };
   private vel = new Vector3();
   constructor(scene: Scene) {
     const r = rng(3), n = lite ? 12000 : 56000, m = lite ? 1200 : 3600, p = new Float32Array(n * 3), k = new Float32Array(n), rp = new Float32Array(m * 6), rk = new Float32Array(m * 4);
@@ -45,6 +45,8 @@ export class Fall {
     this.u.uV.value.copy(this.vel); this.u.uAmb.value.copy(amb); this.u.uLampC.value.copy(lampC); this.u.uH.value = px * (s ? 0.85 + 0.55 * power : 1); this.u.uA.value = w && !s ? 0.55 : 0.95;
     if (lampP) this.u.uLampP.value.copy(lampP); else this.u.uLampP.value.set(0, -99, 0);
   }
+  /** 0: open air; 1: the camera is in a room, it snows behind its window; 2: and not under the roof over the pumps */
+  roof(k: 0 | 1 | 2): void { this.u.uRoof.value = k; }
   tick(dt: number, t: number): void { if (!this.snow.visible && !this.rain.visible) return; this.u.uTime.value = t; this.u.uDrift.value.addScaledVector(this.vel, dt); const d = this.u.uDrift.value; if (d.length() > 6000) d.set(0, 0, 0); }
 }
 

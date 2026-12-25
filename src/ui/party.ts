@@ -21,7 +21,7 @@ export function party(again = false): void {
   });
   let was = performance.now(), age = 0;
   const frame = (t: number): void => {
-    const dt = Math.min(0.04, (t - was) / 1000); was = t; age += dt; g.clearRect(0, 0, W, H); let alive = 0;
+    const dt = Math.max(0, Math.min(0.04, (t - was) / 1000)); was = t; age += dt; g.clearRect(0, 0, W, H); let alive = 0;
     for (const b of bits) {
       b.vy += 620 * dt; b.vy = Math.min(b.vy, 150 + b.w * 9); b.vx *= 1 - 1.15 * dt; b.x += (b.vx + Math.sin(b.f * 0.5) * 34) * dt; b.y += b.vy * dt; b.a += b.va * dt; b.f += b.vf * dt; // paper flutters down slowly
       if (b.y > H + 20) continue;

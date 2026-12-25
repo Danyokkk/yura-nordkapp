@@ -1,12 +1,13 @@
 // The gantry: LED board with the chance and the countdown, blue sign with road distances, snow caps when snow lies there.
 import { DEAD, START } from '../core/config.ts';
 import { fmtDateLong, fmtTime, km, span } from '../core/format.ts';
-import { doing, finishAt, isFresh, live, numbers, sky } from '../live.ts';
+import { boardDeed } from '../core/deed.ts';
+import { finishAt, isFresh, live, numbers, scene, sky, standing } from '../live.ts';
 import { kindOf } from '../data/weather.ts';
 import { fmtDeg } from '../core/format.ts';
 import { ahead, fromKyiv } from './ahead.ts';
 import { $, esc, put } from './dom.ts';
-import { Led, smallWidth, type Cell, type Lamp } from './led.ts';
+import { Led, bigWidth, smallWidth, type Cell, type Lamp } from './led.ts';
 
 const COLS = 140, ROWS = 34;
 let led: Led | null = null, page = 0;
@@ -22,7 +23,7 @@ const cap = (w: number, seed: number): string => {
 };
 
 export function initSigns(): void {
-  led = new Led($<HTMLCanvasElement>('led'), COLS, ROWS, 15);
+  led = new Led($<HTMLCanvasElement>('led'), COLS, ROWS);
   $('board').insertAdjacentHTML('beforeend', cap(398, 3));
   $('sign').insertAdjacentHTML('beforeend', cap(398, 8));
   updateBoard(); updateSign();
@@ -32,13 +33,15 @@ export function initSigns(): void {
 function lines(now: number): string[] {
   const n = numbers(now), out: string[] = [], s = sky(now), w = live.weather;
   if (now < START && !n.ready) return [`СТАРТ ${fmtDateLong(START)}`];
+  if (!n.ready) return ['З КИЄВА НА НОРДКАП']; // where he is comes in a moment
   if (n.finished) {
     const t = finishAt(now); out.push('НОРДКАП ПІДКОРЕНО', `${km(n.done)} КМ АВТОСТОПОМ`);
     if (t) { out.push(`У ДОРОЗІ ${span(t - START)}`.toUpperCase()); if (t < DEAD) out.push(`НА ${span(DEAD - t)} РАНІШЕ`.toUpperCase()); }
     return out.filter((x) => smallWidth(x) <= COLS - 4);
   }
-  if (isFresh(now) && live.speed != null) out.push(doing(now) === 'car' ? `У МАШИНІ, ${Math.round(live.speed)} КМ/ГОД` : doing(now) === 'walk' ? 'ІДЕ ПІШКИ' : 'ЧЕКАЄ НА МАШИНУ');
-  if (n.cp) out.push(`${n.cp.name} ЗА ${km(n.cp.km)} КМ`);
+  const is = scene(now), deeds = is.by === 'stream' || (isFresh(now) && live.speed != null) ? boardDeed(is, standing(now), live.speed) : [], deed = deeds.find((x) => smallWidth(x.toUpperCase()) <= COLS - 4);
+  if (deed) out.push(deed);
+  if (n.cp && !live.planner.waiting) out.push(`${n.cp.name} ЗА ${km(n.cp.km)} КМ`);
   if (w) out.push(`ТАМ ${fmtDeg(w.temp)}, ${kindOf(w.code).text}`);
   if (n.his != null && n.need != null) out.push(`ЇДЕ ${km(n.his)}, ТРЕБА ${km(n.need)} КМ/Д`);
   if (s.sun.alt > -0.8 && s.day.set && s.day.set > now) out.push(`СВІТЛА ЩЕ ${span(s.day.set - now)}`);
@@ -59,10 +62,10 @@ export function updateBoard(now = Date.now()): void {
   const time = `${p2((left % 864e5) / 36e5)}:${p2((left % 36e5) / 6e4)}:${p2((left % 6e4) / 1e3)}`;
   if (n.finished) cells.push({ text: 'ДОЇХАВ!', x: COLS / 2, y: 3, big: true, align: 'center', color: 'green' });
   else {
-    const clock = COLS - 3 - led.bigWidth('00:00:00'), end = 3 + led.bigWidth(num), days = d ? `${d}Д` : '', free = clock - 3 - smallWidth(days) - end;
+    const clock = COLS - 3 - bigWidth('00:00:00'), end = 3 + bigWidth(num), days = d ? `${d}Д` : '', free = clock - 3 - smallWidth(days) - end;
     cells.push({ text: num, x: 3, y: 3, big: true, color: hue });
     // the percent sign and the days share the gap before the clock: with two digits of days they stand one above the other
-    if (c != null) cells.push({ text: '%', x: end + 2, y: free < 12 ? 3 : 11, color: hue });
+    if (c != null) cells.push({ text: '%', x: end + 2, y: free < 12 ? 2 : 11, color: hue });
     if (d) cells.push({ text: days, x: clock - 3, y: 10, align: 'right' });
     cells.push({ text: time, x: COLS - 3, y: 3, big: true, align: 'right' });
   }
@@ -75,7 +78,7 @@ export function updateBoard(now = Date.now()): void {
 /** the same board as a picture, for the share card */
 export function boardPicture(px: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  new Led(c, COLS, ROWS, 15, px).set(led?.shown ?? []);
+  new Led(c, COLS, ROWS, px).set(led?.shown ?? []);
   return c;
 }
 

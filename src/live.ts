@@ -5,15 +5,18 @@ import {
 import { CP_COUNT, CUM, LANDS, LAST, R, cpIdx, cpKm, dist, lands, parseState, project, ser, step, type Land, type State, pointAt } from './core/route.ts';
 import { RoadPlanner } from './core/roads.ts';
 import { chance, mode, pace, speedOf, type Fix } from './core/pace.ts';
+import { judge, type Doing, type Scene, type Signs } from './core/doing.ts';
 import { gpx, merge, parseTrack, record, roadKm, type TrackPt } from './core/track.ts';
 import { forecast, type Forecast } from './core/forecast.ts';
 import { trackStats, type TrackStats } from './core/stats.ts';
 import { auroraReach, dayInfo, phaseOf, sunPos, type DayInfo, type Phase, type SkyPos } from './core/sun.ts';
 import { cachedRoute, fetchRoute, fetchSeed, fetchTrack } from './data/api.ts';
 import { connectTracker, type RawPoint } from './data/tracker.ts';
-import { pollStream, stream } from './data/twitch.ts';
+import { outside } from './data/outside.ts';
+import { pollStream, stream, thumb } from './data/twitch.ts';
 import { fetchKp, fetchLoad, fetchTempPoints, fetchWeather, type TempPoint, type Weather } from './data/weather.ts';
-import { landAt, loadLands, placeNear, type Place } from './data/geo.ts';
+import { knownPlace, landAt, loadLands, placeNear, type Place } from './data/geo.ts';
+import { fetchNow, firstNow, type Now } from './data/now.ts';
 
 type Ev = 'fix' | 'tick' | 'road' | 'track' | 'weather' | 'stream' | 'place' | 'temps' | 'follow' | 'checkpoint';
 const subs = new Map<Ev, Set<() => void>>();
@@ -26,8 +29,7 @@ const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { r
 const lsSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* full or off */ } };
 
 export type Conn = 'wait' | 'live' | 'hidden' | 'err';
-/** What he is doing now, as far as the points can tell. */
-export type Doing = 'car' | 'walk' | 'stand';
+export type { Doing, Scene };
 
 const st: State = parseState(lsGet('yuraState'));
 if (st.lat != null) st.km = project(st.lat, st.lon!).km;
@@ -44,6 +46,8 @@ export const live = {
   raw: null as RawPoint | null,
   speed: null as number | null,
   lastCar: 0,
+  /** his ride as the phone told it last: when and how fast; at is 0 once it has told that he does not drive */
+  ride: { at: 0, kmh: 0 },
   planner: new RoadPlanner((p, n) => fetchRoute(p, n), () => emit('road')),
   weather: null as Weather | null, cpWeather: null as Weather | null, finWeather: null as Weather | null,
   kp: null as number | null,
@@ -52,6 +56,12 @@ export const live = {
   temps: [] as TempPoint[], tempsAt: 0,
   place: null as Place | null,
   land: null as Land | null,
+  /** the borders are loaded */
+  shaped: false,
+  /** the last short answer of our server: what stands around him and what his stream shows */
+  now: null as Now | null,
+  /** when the picture of his stream was so dark that he must be outside, unix ms */
+  dark: null as number | null,
   stream,
 };
 
@@ -59,11 +69,22 @@ export const hasPos = () => live.st.lat != null;
 export const pos = (): [number, number] => (live.st.lat != null ? [live.st.lat, live.st.lon!] : [R[0].lat, R[0].lon]);
 export const isFresh = (now = Date.now()) => live.conn === 'live' && now - live.seen < STALE_MS;
 
-export function doing(now = Date.now()): Doing {
-  if (now - live.seen >= IDLE_MS) return 'stand';
-  if (mode(live.speed, now, live.lastCar, live.seen) === 'car') return 'car';
-  return (live.speed ?? 0) > 1.5 ? 'walk' : 'stand';
+/** what the server knows about the place where he is now; null when he has left it */
+const here = (): Now | null => { const n = live.now; return n && dist(n.lat, n.lon, ...pos()) < 0.15 ? n : null; };
+/** ms since he last moved at least 100 m */
+export function standing(now = Date.now()): number {
+  const l = live.trk[live.trk.length - 1], from = here()?.since ?? (l ? l[2] * 1e3 : 0);
+  return from ? Math.max(0, now - from) : 0;
 }
+function signs(now: number): Signs {
+  const fresh = now - live.seen < IDLE_MS;
+  // a gap between two points: he is still in the car only when he has just been in one
+  const car = fresh && (live.speed == null ? now - live.lastCar < IDLE_MS : mode(live.speed, now, live.lastCar, live.seen) === 'car');
+  return { now, fresh, car, kmh: live.speed, still: standing(now), spot: here()?.spot ?? null, look: live.conn === 'hidden' ? null : live.now?.look ?? null, dark: live.dark && now - live.dark < 12 * 60e3 ? live.dark : null, rode: live.ride.at || null };
+}
+/** What he is doing now, as far as his phone, the map and his stream can tell. */
+export const scene = (now = Date.now()): Scene => judge(signs(now));
+export const doing = (now = Date.now()): Doing => scene(now).doing;
 
 /** Direction of travel, degrees from north: from the phone, otherwise from the last recorded points. */
 export function heading(): number {
@@ -143,7 +164,7 @@ export function simulation(now = Date.now()): { f: Forecast; marks: { i: number;
 let statKey = '', statVal: TrackStats | null = null;
 export function stats(now = Date.now()): TrackStats | null {
   if (!live.trk.length) return null;
-  const key = live.trk.length + '|' + Math.floor(now / 864e5) + '|' + !!live.land;
+  const key = live.trk.length + '|' + Math.floor(now / 864e5) + '|' + live.shaped;
   if (key !== statKey) { statKey = key; statVal = trackStats(live.trk, now, landAt); }
   return statVal;
 }
@@ -184,6 +205,9 @@ function onPoint(p: RawPoint): void {
   if (v != null && v <= 2 * V_MAX) live.speed = v; // faster than that is a GPS jump
   if (p.gpsKmh != null && p.gpsKmh <= 2 * V_MAX) live.speed = p.gpsKmh; // the phone measures it directly
   if (live.speed != null && live.speed > CAR_KMH && Date.now() - p.at < SPEED_STALE_MS) live.lastCar = Date.now();
+  const kmh = p.gpsKmh ?? v;
+  if (kmh != null && kmh > CAR_KMH && kmh <= 2 * V_MAX) live.ride = { at: p.at, kmh };
+  else if (!p.car || p.at - live.ride.at > 5 * 60e3) live.ride.at = 0; // at a red light or in a jam the ride goes on
   live.raw = p; live.conn = 'live'; live.seen = p.at;
   if (step(live.st, p.lat, p.lon, p.at)) {
     lsSet('yuraState', ser(live.st));
@@ -191,6 +215,30 @@ function onPoint(p: RawPoint): void {
   }
   arrived(p.lat, p.lon);
 }
+/** The server answers before his phone does: where he is, which country and town that is, what stands around him. */
+function takeNow(n: Now | null): void {
+  if (!n) return;
+  live.now = n; knownPlace(n.lat, n.lon, n.place, n.tiles);
+  if (n.at > live.seen) {
+    if (!n.hidden) onPoint({ lat: n.lat, lon: n.lon, at: n.at, gpsKmh: n.kmh, heading: n.heading, alt: n.alt, steps: null, car: n.car });
+    else if (step(live.st, n.lat, n.lon, n.at)) { live.seen = n.at; lsSet('yuraState', ser(live.st)); arrived(n.lat, n.lon); }
+  } else if (!live.land && hasPos()) live.land = landOf(...pos());
+  emit('place'); void peek();
+}
+/** When nobody looks at his stream for us, the page itself can tell one thing, and only in the dark: is he outside? Asked when the map alone would seat him at a table. */
+let peeked = 0;
+async function peek(): Promise<void> {
+  const now = Date.now(), slot = Math.floor(now / 3e5); // a new preview comes every five minutes
+  if (slot === peeked || document.hidden || !stream.since || live.conn === 'hidden' || live.now?.eyes || judge({ ...signs(now), dark: null }).by !== 'map') return;
+  const was = doing(); peeked = slot;
+  const yes = sunPos(now, ...pos()).alt < -6 ? await outside(thumb()) : false;
+  if (yes != null) live.dark = yes ? now - 2 * 60e3 : null;
+  if (doing() !== was) emit('place');
+}
+/** what Twitch says about the stream: is it on, how many people watch */
+const askStream = (): void => void pollStream().then(() => { emit('stream'); void peek(); });
+/** By the borders; until they are here, by the server's word for a place nearby. */
+const landOf = (lat: number, lon: number): Land | null => landAt(lat, lon) ?? (live.now && dist(live.now.lat, live.now.lon, lat, lon) < 15 ? LANDS.find((l) => l.id === live.now!.land) ?? null : null);
 /** He hides his location or the tracker is silent: the shared recording still knows where he was last. */
 function fromRecord(): void {
   const p = live.trk[live.trk.length - 1], at = p ? p[2] * 1e3 : 0;
@@ -200,7 +248,7 @@ function fromRecord(): void {
 }
 /** Everything that depends on where he is. */
 function arrived(lat: number, lon: number): void {
-  live.land = landAt(lat, lon);
+  live.land = landOf(lat, lon);
   const c = cpIdx(live.st.done);
   if (lastCpIdx !== -2 && c !== lastCpIdx) emit('checkpoint');
   lastCpIdx = c;
@@ -290,8 +338,8 @@ export function setFollow(v: boolean): void {
 export function refreshAll(): void {
   wxTry = tpTry = kpTry = pulled = 0; wxPos = null; wxCp = -2;
   tracker?.refresh();
-  void weather(); void temps(); void aurora(); void pullTrack();
-  void pollStream().then(() => emit('stream'));
+  void weather(); void temps(); void aurora(); void pullTrack(); void fetchNow().then(takeNow);
+  askStream();
   live.planner.plan(live.st);
 }
 export function downloadGpx(): void {
@@ -302,29 +350,34 @@ export function downloadGpx(): void {
 }
 export const gpsPoints = () => live.trk.reduce((n, p) => n + (p[3] ? 0 : 1), 0);
 
-export function start(): void {
+/** later: the map is drawn, now the rest may come: the recorded way, borders, temperatures along the road, the sun. */
+export function start(later: Promise<void>): void {
   const saved = cachedRoute();
   if (saved) live.planner.restore(saved.pts, saved.n, live.st);
   live.planner.plan(live.st, live.st.lat == null); // without a position only draw; the request waits for the first point
+  void firstNow().then(takeNow);
   tracker = connectTracker((e) => {
     if (e.type === 'point') onPoint(e.raw);
     else { live.conn = e.type === 'hidden' ? 'hidden' : 'err'; expire(); emit('fix'); fromRecord(); }
   });
   setTimeout(() => live.planner.plan(live.st), 4000); // the stream is offline: build from Kyiv
-  loadLands().then(() => { live.land = hasPos() ? landAt(...pos()) : null; emit('place'); emit('track'); }).catch(() => {});
-  void pullTrack(); void temps(); void aurora();
   if (hasPos()) void weather();
-  void pollStream().then(() => emit('stream'));
+  void later.then(() => {
+    loadLands().then(() => { live.shaped = true; live.land = hasPos() ? landOf(...pos()) : null; emit('place'); emit('track'); }).catch(() => {});
+    void pullTrack(); void temps(); void aurora();
+    setInterval(() => void pullTrack(), PULL_MS);
+  });
+  askStream();
   setInterval(() => { const s = live.speed; expire(); emit('tick'); if (s !== live.speed) emit('fix'); }, 1000);
   setInterval(() => {
     if (document.hidden) return;
     live.planner.plan(live.st); void weather(); void temps(); void aurora();
-    void pollStream().then(() => emit('stream'));
+    askStream();
   }, 60e3);
-  setInterval(() => void pullTrack(), PULL_MS);
+  setInterval(() => { if (!document.hidden) void fetchNow().then(takeNow); }, 2 * 60e3);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    void pullTrack(); void weather(); void pollStream().then(() => emit('stream'));
+    void fetchNow().then(takeNow); void pullTrack(); void weather(); askStream();
   });
 }
 export { NAME, dist, R };

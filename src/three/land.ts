@@ -37,7 +37,9 @@ let flat = false;
 export const ground = (x: number, z: number): number => (flat ? roadY(SPOT) + PLATEAU : height(x - roadX(z), z));
 
 const COLS = [0, 0.6, 1.2, 1.8, 2.4, 3, 3.35, 3.6, 3.9, 4.25, 4.6, 4.95, 5.2, 5.4, 5.6, 5.85, 6.15, 6.6, 7.1, 7.6, 8.2, 8.9, 9.8, 11, 12.6, 14.8, 17.6, 21, 25.5, 31, 38, 47, 58, 72, 92, 120, 160];
-function tile(): BufferGeometry {
+let made: BufferGeometry | null = null;
+export const tile = (): BufferGeometry => (made ??= relief());
+function relief(): BufferGeometry {
   const xs = [...COLS.slice(1).reverse().map((x) => -x), ...COLS], n = xs.length, rows = lite ? 160 : 320, g = new BufferGeometry();
   const p = new Float32Array(n * (rows + 1) * 3), nn = new Float32Array(p.length), u = new Float32Array(n * (rows + 1) * 2), idx: number[] = [], v = new Vector3();
   for (let j = 0; j <= rows; j++) for (let i = 0; i < n; i++) {
@@ -166,6 +168,8 @@ export class Land {
   /** the globe of Nordkapp and the railing at the cliff; stands still in the scene, only at the end of the way */
   cape = new Group();
   ready: Promise<void>;
+  /** snow, asphalt and footprints are drawn */
+  paved = surfaces().ready;
   constructor() {
     const g = tile();
     for (const k of [-1, 0, 1]) { const m = new Mesh(g, this.gm.mat); m.position.z = k * L; m.receiveShadow = true; this.tiles.add(m); }
@@ -178,6 +182,7 @@ export class Land {
   place(goal: boolean, spruce: number, birch: number): void {
     flat = goal; this.gm.u.uFlat.value = goal ? 1 : 0; this.cape.visible = goal; for (const o of this.posts) o.visible = !goal;
     for (const p of this.parts) if (p.tree) p.m.count = Math.round(p.all * (p.tree === 'birch' ? birch : spruce));
+    this.grown = [spruce, birch]; this.thin();
   }
 
   /** pieces of forest along the road; those behind the camera or too far away are not drawn */
@@ -210,7 +215,7 @@ export class Land {
   private async plant(): Promise<void> {
     const gltf = await model('props'), by = new Map<string, Mesh>(), r = rng(7);
     gltf.scene.updateMatrixWorld(true);
-    meshes(gltf.scene, (m) => { by.set(m.name, m); });
+    meshes(gltf.scene, (m) => { by.set(m.name, m); }); this.props = by;
     const at = (x: number, y: number, z: number, ry: number, s = 1) => new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), ry), new Vector3(s, s, s));
     const q = lite ? 0.5 : 1;
     const P: Plant[] = [
@@ -301,6 +306,24 @@ vUp = uv.y; vAt = instanceMatrix[3].xz; { float ph = vAt.x * 1.3 + vAt.y * .9, k
       this.lamps.push(new Vector3(x + 1.95, y + 7.5, z)); this.gm.u.uLamp.value[this.lamps.length - 1].set(d + 1.95, 7.3, z, 0);
     }
   }
+  private props: Map<string, Mesh> | null = null; private woods: { m: InstancedMesh; all: number; tree: 'spruce' | 'birch' }[] = []; private woodG: Group | null = null; private grown = [1, 1];
+  /** The trees behind the road of the filling station, which has a ground of its own. */
+  wood(): Group {
+    if (this.woodG || !this.props) return this.woodG ?? new Group();
+    const g = (this.woodG = new Group()), r = rng(31), q = lite ? 0.5 : 1;
+    const list: [string, 'spruce' | 'birch', number, number, number, number, number][] = [['spruce_a', 'spruce', 46, 28.6, 48, 0.75, 1.4], ['spruce_b', 'spruce', 46, 28.6, 48, 0.7, 1.35], ['birch', 'birch', 18, 27.8, 40, 0.8, 1.2], ['spruce_far', 'spruce', 330, 38, 82, 0.9, 1.8]];
+    for (const [name, tree, n, x0, x1, s0, s1] of list) {
+      const src = this.props.get(name); if (!src) continue; this.windy(src.material as MeshStandardMaterial);
+      const all = Math.round(n * q), m = new InstancedMesh(src.geometry, src.material as Material, all), e = new Matrix4(), up = new Vector3(0, 1, 0), far = name === 'spruce_far';
+      for (let i = 0; i < all; i++) {
+        const x = x0 + (x1 - x0) * r() ** 1.3, z = (far ? -70 : -34) + (far ? 210 : 112) * r(), s = s0 + (s1 - s0) * r(), y = -0.25 + Math.min(1.4, Math.max(0, x - 27) * 0.06) * (0.8 + 0.2 * Math.sin(z * 0.13));
+        m.setMatrixAt(i, e.compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(up, r() * 6.283), new Vector3(s, s, s)));
+      }
+      m.computeBoundingSphere(); g.add(m); this.woods.push({ m, all, tree });
+    }
+    this.thin(); return g;
+  }
+  private thin(): void { for (const w of this.woods) w.m.count = Math.round(w.all * this.grown[w.tree === 'birch' ? 1 : 0]); }
   private on = 0;
   /** The lamp that stands closest is a real light with shadows, the others only colour the snow under them. Returns its place in the scene. */
   near(z0: number, out: Vector3): Vector3 | null {

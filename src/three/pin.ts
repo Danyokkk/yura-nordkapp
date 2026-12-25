@@ -8,11 +8,14 @@ import { cond, type Cond } from './cond.ts';
 import { lie, thawCar } from './thaw.ts';
 import { best, gl, lite, meshes, onBack } from './gl.ts';
 import { SkyLight, dir, lightOf } from './sky.ts';
+import { paintPump } from './paint.ts';
+import { prepare } from './prepare.ts';
 import { cardOf, poseOf, theYura } from './yura3d.ts';
 
 const H = 250, DOWN = 74; // CSS pixels; the feet stand DOWN pixels under the middle
-/** the car is longer than he is tall */
-const wide = (car: boolean): number => (car ? 330 : 230);
+type Shot = 'one' | 'car' | 'table';
+/** width of the picture, distance of the camera, how far shadows reach: the car is longer than he is tall, a table needs room too. up: the table stands in front of him, so all of it is lifted off the name of the town */
+const SHOT: Record<Shot, { w: number; dist: number; reach: number; up: number }> = { one: { w: 230, dist: 9.2, reach: 1.45, up: 0 }, car: { w: 330, dist: 16.8, reach: 3.5, up: 0 }, table: { w: 300, dist: 6.9, reach: 1.42, up: 20 } };
 export class Pin {
   private scene = new Scene();
   private cam = new PerspectiveCamera(20, 1, 0.5, 80); private w = 0;
@@ -21,10 +24,13 @@ export class Pin {
   private sun = new DirectionalLight(0xffffff, 2);
   private spot = new Group();
   private shade = new ShadowMaterial({ opacity: 0.4 }); private reach = { value: 1.45 };
-  private car: Group | null = null; private wheels: Object3D[] = [];
+  private car: Group | null = null; private wheels: Object3D[] = []; private pump: Group | null = null; private shot: Shot = 'one';
   private c: Cond | null = null; private on = false; private raf = 0; private was = 0; private turn = 0.3; private dist = 9.2;
   private m: YuraMarker;
   private pitch: () => number; private bearing: () => number; private far: () => boolean;
+
+  /** the model is here and the graphics card has its programs: the first picture does not stop the page */
+  ready: Promise<void>;
 
   constructor(m: YuraMarker, view: { pitch: () => number; bearing: () => number; far: () => boolean }) {
     this.m = m; this.pitch = view.pitch; this.bearing = view.bearing; this.far = view.far;
@@ -39,7 +45,12 @@ export class Pin {
     };
     this.scene.add(floor, this.sun, this.sun.target, this.spot);
     on(['fix', 'weather'], () => this.feed()); setInterval(() => this.feed(), 20e3); onBack(() => this.feed());
-    void this.yura.ready.then(() => { m.el.dataset.model = ''; if (this.on) this.draw(0); }).catch(() => m.picture());
+    this.ready = this.yura.ready.then(() => this.prepare()); if (import.meta.env.DEV) Object.assign(window, { pin: this });
+  }
+  private async prepare(): Promise<void> {
+    if (cond().doing === 'rest') await this.needTable().catch(() => {});
+    while (document.documentElement.hasAttribute('data-near')) await new Promise((r) => setTimeout(r, 400)); // the big scene has him now and keeps him
+    this.feed(true); await prepare(this.scene, this.cam);
   }
   private async needCar(): Promise<void> {
     if (this.car) return;
@@ -51,30 +62,40 @@ export class Pin {
     this.feed();
   }
 
+  /** table, food and a fuel pump, when he sits down somewhere */
+  private async needTable(): Promise<void> {
+    if (this.pump) return;
+    await this.yura.sitDown(); const m = this.yura.pump; if (this.pump || !m) return;
+    this.pump = new Group(); this.pump.add(m); m.castShadow = true; m.frustumCulled = false; this.pump.position.set(0.3, 0, -1.05); this.pump.rotation.y = 0.1; this.pump.scale.setScalar(0.72); this.pump.visible = false; this.spot.add(this.pump);
+  }
+
   enter(): void {
     if (this.on) return;
     this.on = true;
     const r = gl(), cv = r.domElement;
     cv.removeAttribute('style'); r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.toneMappingExposure = 1; r.setClearColor(0, 0); this.w = 0;
-    this.m.el.querySelector('.fig')!.append(cv);
-    this.feed(); this.was = performance.now(); this.raf = requestAnimationFrame(this.loop);
+    this.feed(); this.draw(0); this.m.el.querySelector('.fig')!.append(cv); this.m.el.dataset.model = '';
+    this.was = performance.now(); this.raf = requestAnimationFrame(this.loop);
   }
   leave(): void { this.on = false; cancelAnimationFrame(this.raf); }
-  private size(car: boolean): void {
-    const w = wide(car); if (w === this.w) return;
-    this.w = w; const cv = gl().domElement; gl().setSize(w, H); cv.style.left = -w / 2 + 'px'; cv.style.top = -(H / 2 + DOWN) + 'px';
-    this.cam.aspect = w / H; this.cam.setViewOffset(w, H, 0, -DOWN, w, H); this.reach.value = car ? 3.5 : 1.45;
+  private size(): void {
+    const { w, reach, up } = SHOT[this.shot]; if (w === this.w) return;
+    this.w = w; const cv = gl().domElement; gl().setSize(w, H); cv.style.left = -w / 2 + 'px'; cv.style.top = -(H / 2 + DOWN + up) + 'px';
+    this.cam.aspect = w / H; this.cam.setViewOffset(w, H, 0, -DOWN, w, H); this.reach.value = reach;
   }
 
-  private feed(): void {
-    const c = (this.c = cond()); if (!this.on) return;
+  private feed(first = false): void {
+    const c = (this.c = cond()); if (!this.on && !first) return;
     lie(c.load, c.snow);
     const drive = c.doing === 'car'; if (drive) this.needCar().catch(() => {});
-    const inCar = drive && !!this.car, y = this.yura.root, moved = y.parent !== (inCar ? this.car : this.spot);
+    const rest = c.doing === 'rest'; if (rest && !this.pump) this.needTable().then(() => { if (this.pump) this.feed(); }).catch(() => {});
+    const inCar = drive && !!this.car, table = rest && !!this.pump, y = this.yura.root, moved = y.parent !== (inCar ? this.car : this.spot);
     if (this.car) this.car.visible = inCar;
+    if (this.pump) { this.pump.visible = table && c.fuel; paintPump(this.pump, c.spot); }
+    this.shot = inCar ? 'car' : table ? 'table' : 'one';
     if (inCar) { this.car!.add(y); y.position.set(-0.37, 0.28, 0.1); } else { this.spot.add(y); y.position.set(0, 0, 0); }
-    y.rotation.set(0, 0, 0); y.visible = true; this.size(inCar);
-    this.yura.party = c.goal; this.yura.pose(drive && !inCar ? 'walk' : poseOf(c), moved); this.yura.pace(Math.max(1.1, c.speed / 3.6));
+    y.rotation.set(0, 0, 0); y.visible = true; this.size(); if (this.yura.bag) this.yura.bag.visible = false;
+    this.yura.party = c.goal; this.yura.talking = c.act === 'talking'; this.yura.pose(drive && !inCar ? 'walk' : poseOf(c), moved); this.yura.pace(Math.max(1.1, c.speed / 3.6));
     const card = cardOf(c, ahead(3)); if (card) this.yura.sign(...card);
     // light: the real sun when it is up, otherwise a soft lamp so that he is never lost in the dark
     const l = lightOf(c), day = Math.max(0, Math.min(1, (c.sun.alt + 3) / 4));
@@ -91,11 +112,11 @@ export class Pin {
   }
   private draw(dt: number): void {
     const c = this.c; if (!c) return;
-    const inCar = c.doing === 'car' && !!this.car?.visible, moving = c.doing !== 'stand';
-    // standing he looks at you; moving he looks where he goes
-    let want = moving ? Math.PI - (this.m.facing() * Math.PI) / 180 : 0.34; want = this.turn + (((want - this.turn + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    const inCar = this.shot === 'car', moving = c.doing === 'car' || c.doing === 'walk';
+    // standing he looks at you; moving he looks where he goes; at the table one sees him from the side
+    let want = moving ? Math.PI - (this.m.facing() * Math.PI) / 180 : this.shot === 'table' ? 0.78 : 0.34; want = this.turn + (((want - this.turn + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
     this.turn = dt ? this.turn + (want - this.turn) * Math.min(1, dt * 4) : want; this.spot.rotation.y = this.turn;
-    this.dist += ((inCar ? 16.8 : 9.2) - this.dist) * (dt ? Math.min(1, dt * 5) : 1);
+    this.dist += (SHOT[this.shot].dist - this.dist) * (dt ? Math.min(1, dt * 5) : 1);
     const e = ((13 + (90 - Math.min(80, this.pitch())) * 0.26) * Math.PI) / 180;
     this.cam.position.set(0, Math.sin(e) * this.dist, Math.cos(e) * this.dist); this.cam.lookAt(0, 0, 0);
     if (inCar) for (const w of this.wheels) w.rotation.x += Math.min(26, c.speed / 3.6 / 0.32) * dt;
@@ -105,7 +126,8 @@ export class Pin {
   private loop = (t: number): void => {
     if (!this.on) return;
     this.raf = requestAnimationFrame(this.loop);
-    const d = t - this.was; if (d < (calm.matches ? 900 : lite ? 31 : 15) || this.far()) return;
+    // while the big scene is being built the machine works for that one
+    const d = t - this.was, wait = document.documentElement.dataset.wait === ''; if (d < (calm.matches ? 900 : wait ? 110 : lite ? 31 : 15) || this.far()) return;
     this.was = t; this.draw(Math.min(0.08, d / 1000));
   };
 }
