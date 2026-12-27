@@ -190,12 +190,14 @@ $('seg').innerHTML = `<i></i><button type="button" role="tab" aria-selected="tru
 const seg = () => { const b = $('seg').querySelector<HTMLElement>('[aria-selected=true]')!, i = $('seg').querySelector('i')!; i.style.width = b.offsetWidth + 'px'; i.style.transform = `translateX(${b.offsetLeft}px)`; };
 seg(); void document.fonts.ready.then(seg);
 // next to Yura the free place is between the panel and the live screen
-nearPads(() => {
+nearPads((out) => {
   const p = pads(true), tv = $('tv').getBoundingClientRect(); if (wide.matches && p.bottom > 120) return p;
   const bottom = wide.matches ? 40 : p.bottom + (side.matches ? 0 : 62); // on a phone the two buttons lie above the sheet
   // his hat is about a quarter down the free part of the screen: on a short phone he steps down until the note does not cover it
-  const note = wide.matches || side.matches ? 0 : document.querySelector('.near-note')?.getBoundingClientRect().bottom ?? 0;
-  return { left: p.left, right: wide.matches ? (tv.height > 200 ? innerWidth - tv.left : 40) : 0, top: note ? Math.max(0, (note + 8 - 0.265 * (innerHeight - bottom)) / 0.735) : 0, bottom };
+  const note = wide.matches || side.matches ? 0 : document.querySelector('.near-note')?.getBoundingClientRect().bottom ?? 0, end = innerHeight - bottom;
+  // in front of the house he sits in: the sign over it hangs below the stream, the house below the sign
+  const sign = out && note ? Math.min(end - 90, Math.max(note, tv.bottom) + 8 + (document.querySelector<HTMLElement>('.near-house')?.offsetHeight || 49)) : 0;
+  return { left: p.left, right: wide.matches ? (tv.height > 200 ? innerWidth - tv.left : 40) : 0, top: note ? Math.max(0, sign || (note + 8 - 0.265 * end) / 0.735) : 0, bottom };
 });
 onNearInk(ink);
 /** The map and the scene are one flight: how close the map comes before the scene takes over, and how it stood before that. */

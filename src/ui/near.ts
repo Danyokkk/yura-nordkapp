@@ -2,7 +2,7 @@
 import { bare } from '../core/device.ts';
 import { doing, on, pos, scene, setFollow } from '../live.ts';
 import { ahead } from './ahead.ts';
-import { $, calm, h, put } from './dom.ts';
+import { $, calm, h, put, wide } from './dom.ts';
 import { icon } from './icons.ts';
 import { cond, roadBearing } from '../three/cond.ts';
 import type { Pads, Sight, World } from '../three/world.ts';
@@ -33,7 +33,8 @@ export const nearTrip = (t: Trip, away: () => void): void => { trip = t; leave =
 let dark = true, inked: () => void = () => {};
 export const nearDark = (): boolean => dark;
 export const onNearInk = (f: () => void): void => { inked = f; };
-let pads: () => Pads = () => ({ left: 0, right: 0, top: 0, bottom: 0 });
+/** the free part of the screen; out: in front of the house he sits in */
+let pads: (out: boolean) => Pads = () => ({ left: 0, right: 0, top: 0, bottom: 0 });
 export const nearPads = (f: typeof pads): void => { pads = f; };
 const box = $('world');
 /** words and buttons of this view: they lie above the veil, the scene below it */
@@ -52,17 +53,29 @@ function fade(f: () => void): void {
   const c = copy(canvas); box.append(c); f();
   requestAnimationFrame(() => requestAnimationFrame(() => { c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'cubic-bezier(0.77, 0, 0.175, 1)', fill: 'forwards' }).finished.finally(() => c.remove()); }));
 }
+/** On a phone the stream and the note lie over the top of the scene: the sign of the house goes beside or below them. */
+let keep: { w: number; h: number; right: number; stream: number; note: number } | null = null;
+function beside(t: HTMLElement, x: number, y: number): [number, number] {
+  if (wide.matches) return [x, y];
+  if (!keep) { const s = $('tv').getBoundingClientRect(), n = ui.querySelector('.near-note')?.getBoundingClientRect(); keep = { w: t.offsetWidth, h: t.offsetHeight, right: s.right + 6, stream: s.bottom + 6, note: (n?.bottom ?? 0) + 6 }; }
+  const { w, h, right, stream, note } = keep; y = Math.max(y, note + h);
+  if (y - h < stream && x - w / 2 < right) { if (right + w <= innerWidth - 8) x = right + w / 2; else y = stream + h; }
+  return [x, y];
+}
 /** Loads three.js and the models once. */
 function make(): Promise<World> {
   return (making ??= (async () => {
     const [{ World }, { gl, onBack }, { lie, uncover }] = await Promise.all([import('../three/world.ts'), import('../three/gl.ts'), import('../three/thaw.ts')]);
     const w = await World.make(); canvas = gl().domElement;
     feed = () => {
-      const c = cond(); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); ui.toggleAttribute('data-house', w.door); ui.toggleAttribute('data-outside', w.outside); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      const c = cond(), side = ui.hasAttribute('data-outside'); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); ui.toggleAttribute('data-house', w.door); ui.toggleAttribute('data-outside', w.outside); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      if (side !== w.outside && open && !leaving) w.free((used = pads(w.outside))); keep = null;
       const g = ui.querySelector('#near-door span'), t = ui.querySelector('.near-house'); if (g) put(g, w.outside ? 'Зайти до Юри' : 'Вийти надвір'); if (t) { put(t.querySelector('b')!, c.spot ?? 'Юра тут'); put(t.querySelector('span')!, !c.spot ? '' : c.by === 'map' ? 'Юра, схоже, всередині' : 'Юра всередині'); }
       const d = w.indoor || c.sun.alt < -1.5; if (d !== dark) { dark = d; inked(); }
     };
-    w.still = fade; w.tag = (x, y, v) => { const t = ui.querySelector<HTMLElement>('.near-house'); if (!t) return; if (t.hidden === v) t.hidden = !v; if (v) t.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`; };
+    w.still = fade; w.tag = (x, y, v) => {
+      const t = ui.querySelector<HTMLElement>('.near-house'); if (!t) return; if (t.hidden === v) { t.hidden = !v; keep = null; } if (!v) return; [x, y] = beside(t, x, y); t.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+    };
     place = () => w.locate(cond(), true); w.above = () => { byHand = true; leave(); };
     const first = place(); // his real place loads together with the models
     on(['fix', 'weather', 'road', 'place'], () => { if (open) feed(); }); on(['fix', 'road'], () => { if (open) photos(); }); setInterval(() => { if (open) { feed(); if (!document.hidden) photos(); } }, 20e3); onBack(() => { if (open) feed(); }); w.changed = () => { if (open) feed(); };
@@ -112,7 +125,7 @@ const frame = (t: number): void => {
 };
 /** the free part of the screen, as the scene has it now */
 let used: Pads = { left: 0, right: 0, top: 0, bottom: 0 };
-export const fitNear = (): void => { if (open && !leaving) world?.resize(innerWidth, innerHeight, (used = pads())); };
+export const fitNear = (): void => { if (open && !leaving) { keep = null; world?.resize(innerWidth, innerHeight, (used = pads(!!world.outside))); } };
 
 /** Opens or closes the view. With a map in sight it is one flight: the map comes down to him, turns into the real place, and the camera lands beside him. */
 export async function setNear(v: boolean): Promise<void> {
@@ -123,7 +136,7 @@ export async function setNear(v: boolean): Promise<void> {
   open = true; box.hidden = false; doc.toggleAttribute('data-near', true); doc.dataset.wait = ''; cancelAnimationFrame(raf); setFollow(true); // the map stays in sight until the scene is ready
   panel(); ui.hidden = false; ui.dataset.wait = '';
   const again = world, fly = !calm.matches && !bare; again?.begin(fly);
-  const over = trip?.down((doing() === 'rest' && scene().spot?.at) || again?.at() || pos(), again?.there && doing() !== 'rest' ? again.ahead() : null, pads()) ?? null; doc.toggleAttribute('data-dive', !!over); box.querySelector('.near-load')?.remove();
+  const over = trip?.down((doing() === 'rest' && scene().spot?.at) || again?.at() || pos(), again?.there && doing() !== 'rest' ? again.ahead() : null, pads(again ? again.outside : doing() === 'rest' && !!scene().spot?.at)) ?? null; doc.toggleAttribute('data-dive', !!over); box.querySelector('.near-load')?.remove();
   const load = h('<div class="near-load" role="status"><span>Збираю дорогу довкола Юри…</span><i></i></div>'); if (!again) box.append(load);
   try { if (again) await Promise.race([place(), new Promise((r) => setTimeout(r, 8000))]); else await make(); } catch (e) {
     console.warn(e); if (my !== turn) return;
@@ -132,7 +145,7 @@ export async function setNear(v: boolean): Promise<void> {
     return;
   }
   await over; if (my !== turn || !world || !canvas) return;
-  const w = world; w.begin(fly); const real = doing() !== 'rest' ? w.there : w.outside, sight = over && real ? await trip!.meet(w.at()!, (used = pads())) : null; if (my !== turn) return;
+  const w = world; w.begin(fly); const real = doing() !== 'rest' ? w.there : w.outside, sight = over && real ? await trip!.meet(w.at()!, (used = pads(w.outside))) : null; if (my !== turn) return;
   w.sound.rest(false); turned(true); canvas.removeAttribute('style'); box.prepend(canvas); controls(canvas); w.enter(); feed(); fitNear();
   const landed = w.there && fly ? w.arrive(sight, sight ? 2600 : 2200) : null;
   // the first picture is drawn before anybody sees it, then the map turns into it

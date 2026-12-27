@@ -384,8 +384,8 @@ export class World {
   }
   /** The house he sits in, seen over the road he came on. */
   private facade(now: boolean): void {
-    const h = this.house!, q = this.real!.toScene(h.x, h.y, h.z), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), side = Math.tan((this.fov * Math.PI) / 360) * (this.W / this.H) * free;
-    this.toYaw = Math.hypot(q.x, q.z) > 4 ? Math.atan2(-q.x, q.z) : 0.4; this.toPitch = 0.5; this.toZoom = Math.max(34, Math.min(130, (h.r * 1.2) / side + h.r)); this.lift = 0; this.touched = false;
+    const h = this.house!, q = this.real!.toScene(h.x, h.y, h.z), t = Math.tan((this.fov * Math.PI) / 360), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), side = t * (this.W / this.H) * free, high = t * Math.max(0.1, (this.H - this.pads.top - this.pads.bottom) / this.H);
+    this.toYaw = Math.hypot(q.x, q.z) > 4 ? Math.atan2(-q.x, q.z) : 0.4; this.toPitch = 0.5; this.toZoom = Math.max(34, Math.min(130, Math.max((h.r * 1.2) / side + h.r, (h.high * 0.44 + h.r * 0.42) / high))); this.lift = 0; this.touched = false;
     if (now) { this.yaw = this.toYaw; this.pitch = this.toPitch; this.zoom = this.toZoom; }
   }
   /** The view of the table: he between the window and the counter. */
@@ -462,8 +462,11 @@ export class World {
     this.W = w; this.H = h; this.pads = pads;
     this.px = px || this.level(this.slow).px;
     this.r.setPixelRatio(this.px); this.r.setSize(w, h, false); this.film?.size(w * this.px, h * this.px); this.cam.aspect = w / h; this.cam.fov = this.fov;
-    // keep him in the middle of the part of the screen that the panel leaves free
-    this.cam.setViewOffset(w, h, -(pads.left - pads.right) / 2, (pads.bottom - pads.top) / 2, w, h);
+    this.free(pads);
+  }
+  /** Another part of the screen is free now: he, or his house, stays in the middle of it. */
+  free(pads: Pads): void {
+    this.pads = pads; this.cam.setViewOffset(this.W, this.H, -(pads.left - pads.right) / 2, (pads.bottom - pads.top) / 2, this.W, this.H);
     if (!this.touched) this.view(!this.trip);
   }
   /** what was tapped: 'yura', 'penguin' or nothing */
