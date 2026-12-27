@@ -1,5 +1,5 @@
 import { OSRM } from '../core/config.ts';
-import { decode, fromPolyline, nearest, type RoadPt } from '../core/roads.ts';
+import { along, decode, fromPolyline, nearest, type RoadPt } from '../core/roads.ts';
 import { cleanTrack, decodeSeed, type TrackPt } from '../core/track.ts';
 
 /** Does this host have our server functions? Unknown until the first answer. */
@@ -25,10 +25,12 @@ const CACHE = 'yuraRoad', CACHE_MS = 6 * 36e5;
 /** the last roads that came, still with every bend: the piece to the next city and the whole way */
 const known: (string | null)[] = [null, null];
 let fine: { of: string; pts: RoadPt[] }[] = [];
+const bends = (): typeof fine => (fine = known.flatMap((of) => (of ? [fine.find((f) => f.of === of) ?? { of, pts: decode(of, 0) }] : [])));
+/** The way he took from one place to the next, along the known road with every bend of it. Null: nobody knows, straight on. */
+export function between(a: [number, number], b: [number, number]): [number, number][] | null { for (const { pts } of bends()) { const w = along(pts, a, b); if (w) return w; } return null; }
 /** The road ahead of a place with every bend of it, about so many km. Null when no known road leads by. */
 export function closely(lat: number, lon: number, km = 6): [number, number][] | null {
-  fine = known.flatMap((of) => (of ? [fine.find((f) => f.of === of) ?? { of, pts: decode(of, 0) }] : []));
-  for (const { pts } of fine) {
+  for (const { pts } of bends()) {
     const n = nearest(pts, lat, lon); if (n.d > 0.05) continue;
     const out: [number, number][] = [], from = pts[n.i - 1][2]; for (let i = n.i - 1; i < pts.length && pts[i][2] - from < km; i++) out.push([pts[i][0], pts[i][1]]); if (out.length > 2) return out;
   }

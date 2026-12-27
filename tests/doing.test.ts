@@ -1,87 +1,118 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTS, ROOMS, judge, picture, together, type Look, type Signs, type Spot } from '../src/core/doing.ts';
-import { boardDeed, deed } from '../src/core/deed.ts';
+import { ACTS, judge, picture, roomOf, type Act, type Shot, type Signs } from '../src/core/doing.ts';
+import { about, boardDeed } from '../src/core/deed.ts';
+import { KINDS, type Kind, type Spot, type Sure, type Verdict } from '../src/core/where.ts';
 
 const MIN = 6e4, NOW = 1_800_000_000_000;
-const fuel: Spot = { kind: 'fuel', name: 'Circle K', m: 96 };
-const seen = (ago: number, act: Look['act'], room: Look['room'], sure = 0.9): Look => ({ at: NOW - ago * MIN, act, room, sure });
-const signs = (s: Partial<Signs>): Signs => ({ now: NOW, car: false, kmh: 0, fresh: true, still: 0, spot: null, look: null, ...s });
-const says = (s: Partial<Signs>) => { const j = judge(signs(s)); return `${j.doing} ${j.by}: ${deed(j, s.fresh ?? true)}`.replace(/\u00a0/g, ' '); };
+const spot = (kind: Kind, name: string | null = null, m = 40, more: Partial<Spot> = {}): Spot => ({ kind, name, m, at: [65.6, 22.1], ...more });
+const at = (s: Spot, sure: Sure = 'yes', among = [s], told = 0): Verdict => ({ sure, spot: s, near: among, among, told, at: NOW - MIN });
+const fuel = spot('fuel', 'Circle K', 96, { staff: true }), mac = spot('burger', 'McDonald\'s', 138), max = spot('burger', 'Max', 117), hotel = spot('hotel', 'Hotell Exempel', 20);
+const shot = (ago: number, inside: boolean | null, desk = false): Shot => ({ at: NOW - ago * MIN, inside, desk });
+const signs = (s: Partial<Signs>): Signs => ({ now: NOW, car: false, kmh: 0, fresh: true, still: 0, place: null, shot: null, ...s });
+const plain = (t: string): string => t.replace(/\u00a0/g, ' ');
+const says = (s: Partial<Signs>) => { const j = judge(signs(s)); return `${j.doing} ${j.by}: ${plain(about(j))}`; };
 
 test('doing: his phone alone', () => {
-  assert.equal(says({ car: true, kmh: 90 }), 'car phone: в машині');
-  assert.equal(says({ kmh: 4 }), 'walk phone: йде пішки');
-  assert.equal(says({ still: 20 * MIN }), 'stand phone: стоїть');
-  assert.equal(says({ fresh: false, kmh: null, still: 20 * MIN }), 'stand none: стоїть', 'a silent phone tells nothing');
+  assert.equal(says({ car: true, kmh: 90 }), 'car phone: Юра в машині');
+  assert.equal(says({ kmh: 4 }), 'walk phone: Юра йде пішки');
+  assert.equal(says({ still: 20 * MIN }), 'stand phone: Юра стоїть');
+  assert.equal(says({ fresh: false, kmh: null, still: 20 * MIN }), 'stand none: Де Юра зараз, невідомо', 'a silent phone tells nothing');
 });
-test('doing: next to a filling station he rests after ten minutes, not when he passes it', () => {
-  assert.equal(says({ spot: fuel, still: 4 * MIN }), 'stand phone: стоїть');
-  assert.equal(says({ spot: fuel, still: 12 * MIN }), 'rest map: зупинився біля заправки Circle K');
-  assert.equal(says({ spot: fuel, still: 12 * MIN, kmh: 3 }), 'rest map: зупинився біля заправки Circle K', 'indoors the position jumps about');
-  assert.equal(says({ spot: fuel, still: 12 * MIN, car: true, kmh: 60 }), 'car phone: в машині');
-  assert.equal(says({ spot: { ...fuel, m: 400 }, still: 12 * MIN }), 'stand phone: стоїть', 'too far to be there');
-  assert.equal(says({ spot: { kind: 'hotel', name: null, m: 10 }, still: 90 * MIN }), 'stand phone: стоїть', 'nobody is told that he may be in a hotel');
-  assert.equal(says({ spot: fuel, still: 50 * MIN, fresh: false, kmh: null }), 'rest map: зупинився біля заправки Circle K', 'the last thing that is known');
+test('doing: the map names the place after ten minutes, not when he passes it', () => {
+  assert.equal(says({ place: at(fuel), still: 2 * MIN }), 'stand phone: Юра стоїть', 'a red light');
+  assert.equal(says({ place: at(fuel), still: 4 * MIN }), 'stand phone: Юра зупинився біля заправки Circle K');
+  assert.equal(says({ place: at(fuel), still: 12 * MIN }), 'rest map: Юра зупинився біля заправки Circle K');
+  assert.equal(says({ place: at(fuel), still: 12 * MIN, day: true }), 'stand map: Юра зупинився біля заправки Circle K', 'by day he mostly stands in front of it and looks for a car');
+  assert.equal(says({ place: at(spot('fuel', 'St1', 20, { staff: false })), still: 12 * MIN }), 'stand map: Юра зупинився біля заправки St1', 'nobody can sit there');
+  assert.equal(says({ place: at(fuel), still: 12 * MIN, kmh: 3 }), 'rest map: Юра зупинився біля заправки Circle K', 'indoors the position jumps about');
+  assert.equal(says({ place: at(fuel), still: 12 * MIN, car: true, kmh: 60 }), 'car phone: Юра в машині');
+  assert.equal(says({ place: at(mac), still: 50 * MIN, fresh: false, kmh: null }), 'rest map: Востаннє Юру бачили біля McDonald’s', 'the last thing that is known');
+  assert.equal(says({ place: at(spot('stop', 'Hertsön')), still: 12 * MIN }), 'stand map: Юра стоїть на зупинці Hertsön');
+  assert.equal(says({ place: at(spot('border', 'Medyka')), still: 40 * MIN }), 'stand map: Юра стоїть на кордоні');
+  assert.equal(says({ place: at(spot('station', 'Luleå C')), still: 40 * MIN }), 'rest map: Юра зараз на вокзалі');
+  assert.equal(says({ place: at(spot('sight', 'Storforsen')), still: 12 * MIN }), 'stand map: Юра зупинився біля Storforsen');
 });
-test('doing: the stream tells what the phone cannot', () => {
-  assert.equal(says({ spot: fuel, still: 30 * MIN, look: seen(3, 'eating', 'gas_station') }), 'rest stream: їсть на заправці Circle K');
-  assert.equal(says({ spot: fuel, still: 30 * MIN, look: seen(3, 'eating', 'other_indoor') }), 'rest stream: їсть на заправці Circle K', 'walls in the picture, the station on the map');
-  assert.equal(says({ fresh: false, kmh: null, spot: fuel, still: 50 * MIN, look: seen(4, 'walking', 'street') }), 'walk stream: йде пішки', 'he has left the station');
-  assert.equal(says({ fresh: false, kmh: null, spot: fuel, still: 50 * MIN, look: seen(4, 'riding', 'car') }), 'car stream: в машині');
-  assert.equal(says({ still: 20 * MIN, look: seen(4, 'waiting', 'road') }), 'stand stream: чекає на машину');
-  assert.equal(says({ still: 60 * MIN, look: seen(40, 'eating', 'gas_station') }), 'rest stream: зараз на заправці', 'after 25 minutes nobody knows whether he still eats');
-  assert.equal(says({ still: 2 * MIN, kmh: 4, look: seen(20, 'eating', 'gas_station') }), 'walk phone: йде пішки', 'he has gone on since then');
-  assert.equal(says({ car: true, kmh: 80, look: seen(1, 'eating', 'gas_station') }), 'car phone: в машині', 'a phone that moves is right');
-  assert.equal(says({ still: 60 * MIN, look: seen(3, 'eating', 'gas_station', 0.3) }), 'stand phone: стоїть', 'a guess is not told');
+test('doing: nothing is said more surely than it is known', () => {
+  assert.equal(says({ place: at(mac, 'likely'), still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра, схоже, у McDonald’s');
+  assert.equal(says({ place: at(mac, 'open', [mac, max, fuel]), still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра сидить у теплі біля McDonald’s, Max або Circle K');
+  assert.equal(says({ place: at(mac, 'open', [mac, max, fuel]), still: 30 * MIN }), 'rest map: Юра зупинився біля McDonald’s, Max або Circle K');
+  assert.equal(says({ place: { ...at(mac), sure: 'no' }, still: 30 * MIN }), 'stand phone: Юра стоїть');
+});
+test('doing: a certain picture settles whether he is inside', () => {
+  assert.equal(says({ place: at(fuel), still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра зараз на заправці Circle K');
+  assert.equal(says({ place: at(fuel), still: 30 * MIN, day: true, shot: shot(3, true) }), 'rest stream: Юра зараз на заправці Circle K');
+  assert.equal(says({ place: at(fuel), still: 30 * MIN, day: true, shot: shot(3, false) }), 'stand stream: Юра чекає на машину біля заправки Circle K');
+  assert.equal(says({ still: 30 * MIN, day: true, shot: shot(3, false) }), 'stand stream: Юра чекає на машину');
+  assert.equal(says({ still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра сидить у теплі', 'the map knows no house there');
+  assert.equal(says({ place: at(mac), still: 90 * MIN, shot: shot(30, true) }), 'rest map: Юра зупинився біля McDonald’s', 'the picture is too old');
+  assert.equal(says({ place: at(mac), still: 3 * MIN, shot: shot(8, true) }), 'stand phone: Юра зупинився біля McDonald’s', 'it was taken somewhere else');
+  assert.equal(says({ place: at(mac), still: 30 * MIN, shot: shot(2, null) }), 'rest map: Юра зупинився біля McDonald’s', 'a dark picture says nothing');
+  assert.equal(says({ car: true, kmh: 80, still: 0, shot: shot(1, true) }), 'car phone: Юра в машині', 'a phone that moves is right');
+});
+test('doing: the screen of his computer', () => {
+  assert.equal(says({ place: at(mac), still: 60 * MIN, shot: shot(2, true, true) }), 'rest stream: Юра сидить за ноутбуком у McDonald’s');
+  assert.equal(says({ place: at(mac, 'likely'), still: 60 * MIN, shot: shot(2, true, true) }), 'rest stream: Юра сидить за ноутбуком, схоже, у McDonald’s');
+  assert.equal(says({ still: 60 * MIN, shot: shot(2, true, true) }), 'rest stream: Юра сидить за ноутбуком у теплі');
+});
+test('doing: three people in the chat name the place', () => {
+  assert.equal(says({ place: at(mac, 'yes', [mac], 3), still: 30 * MIN }), 'rest stream: Юра зараз у McDonald’s');
+  assert.equal(judge(signs({ place: at(mac, 'yes', [mac], 3), still: 30 * MIN })).chat, true);
+  assert.equal(says({ place: at(mac, 'likely', [mac], 1), still: 30 * MIN }), 'rest map: Юра зупинився біля McDonald’s', 'one person may joke');
+  assert.equal(says({ place: at(spot('stop', 'Hertsön'), 'yes', undefined, 5), still: 30 * MIN }), 'stand map: Юра стоїть на зупинці Hertsön');
+});
+test('doing: restroom and shower, with respect', () => {
+  assert.equal(says({ place: at(mac), still: 30 * MIN, gone: { at: NOW - MIN, to: 'wc' } }), 'rest stream: Юра відійшов до вбиральні');
+  assert.equal(says({ place: at(hotel), still: 90 * MIN, gone: { at: NOW - MIN, to: 'bath' } }), 'rest stream: Юра пішов у душ');
+  assert.equal(says({ place: at(mac), still: 30 * MIN, gone: { at: NOW - 8 * MIN, to: 'wc' } }), 'rest map: Юра зупинився біля McDonald’s', 'he is back by now');
+  assert.equal(says({ still: 30 * MIN, gone: { at: NOW, to: 'wc' } }), 'stand phone: Юра стоїть', 'there is no house');
+});
+test('doing: a hotel has no name', () => {
+  for (const s of [{ still: 90 * MIN }, { still: 90 * MIN, shot: shot(2, true) }, { still: 90 * MIN, shot: shot(2, true, true) }, { still: 12 * MIN, day: true }]) for (const v of [at(hotel), at(hotel, 'likely'), at(hotel, 'open', [hotel, mac])]) {
+    const j = judge(signs({ ...s, place: v })); assert.doesNotMatch(about(j) + boardDeed(j, 90 * MIN, null).join(), /Exempel/);
+  }
+  assert.equal(says({ place: at(hotel), still: 90 * MIN, shot: shot(2, true) }), 'rest stream: Юра зараз у готелі');
+  assert.equal(says({ place: at(hotel, 'likely'), still: 90 * MIN }), 'rest map: Юра, схоже, у готелі');
 });
 test('doing: the phone falls silent on the way', () => {
   const ride = (min: number) => ({ fresh: false, kmh: null, still: min * MIN, rode: NOW - min * MIN });
-  assert.equal(says({ ...ride(4) }), 'car none: в машині'); assert.equal(says({ ...ride(2), fresh: true }), 'car none: в машині', 'a visitor who comes two minutes after the last point');
-  assert.equal(says({ ...ride(11) }), 'stand none: стоїть', 'by now he has mostly arrived');
-  assert.equal(says({ ...ride(12), spot: fuel }), 'rest map: зупинився біля заправки Circle K');
-  assert.equal(says({ ...ride(3), look: seen(20, 'eating', 'gas_station') }), 'car none: в машині', 'he ate before he got in');
-  assert.equal(says({ ...ride(5), look: seen(1, 'waiting', 'road') }), 'stand stream: чекає на машину', 'he has got out again');
+  assert.equal(says({ ...ride(4) }), 'car none: Востаннє Юру бачили в машині'); assert.equal(says({ ...ride(2), fresh: true }), 'car none: Юра в машині', 'a visitor who comes two minutes after the last point');
+  assert.equal(says({ ...ride(11) }), 'stand none: Де Юра зараз, невідомо', 'by now he has mostly arrived');
+  assert.equal(says({ ...ride(12), place: at(mac) }), 'rest map: Востаннє Юру бачили біля McDonald’s');
+  assert.equal(says({ ...ride(3), shot: shot(20, true) }), 'car none: Востаннє Юру бачили в машині', 'he sat there before he got in');
+  assert.equal(says({ ...ride(6), place: at(mac), shot: shot(1, true) }), 'rest stream: Юра зараз у McDonald’s', 'he has arrived');
   assert.equal(picture(judge(signs(ride(4))), 4 * MIN), 'car-34', 'no sign in his hands on the way');
 });
-test('doing: at night a dark picture of the stream puts him outside', () => {
-  const night = { spot: fuel, still: 90 * MIN, dark: NOW - 3 * MIN };
-  assert.equal(says({ ...night, fresh: false, kmh: null }), 'stand stream: зараз надворі', 'the map alone would seat him at a table');
-  assert.equal(says(night), 'stand stream: зараз надворі');
-  assert.equal(says({ ...night, kmh: 4 }), 'walk phone: йде пішки', 'outside the position does not jump about');
-  assert.equal(says({ ...night, dark: null }), 'rest map: зупинився біля заправки Circle K');
-  assert.equal(says({ ...night, look: seen(2, 'eating', 'gas_station') }), 'rest stream: їсть на заправці Circle K', 'who has looked knows better');
-  assert.equal(says({ dark: NOW, fresh: false, kmh: null, still: 50 * MIN }), 'stand none: стоїть', 'far from any house a dark picture says nothing new');
-  assert.equal(says({ spot: fuel, still: 30 * MIN, look: seen(3, 'waiting', 'gas_station') }), 'stand stream: чекає на машину', 'between the pumps, not at a table');
-});
-test('doing: several looks together, a ceiling says nothing new', () => {
-  assert.deepEqual(together([seen(12, 'eating', 'gas_station'), seen(2, 'unclear', 'unclear', 0.9)], NOW), { at: NOW - 12 * MIN, act: 'eating', room: 'gas_station', sure: 0.9 });
-  assert.equal(together([seen(12, 'eating', 'gas_station'), seen(2, 'unclear', 'street')], NOW)?.act, 'unclear', 'he is outside again');
-  assert.equal(together([seen(12, 'eating', 'gas_station'), seen(2, 'walking', 'street')], NOW)?.room, 'street');
-  assert.equal(together([seen(90, 'eating', 'gas_station')], NOW), null, 'too old');
-  assert.equal(together([seen(-5, 'eating', 'gas_station')], NOW), null, 'from the future');
-  assert.equal(together([], NOW), null);
+test('doing: a phone that has been silent for hours tells where he was, not where he is', () => {
+  for (const [s, near] of [[hotel, 'біля готелю'], [mac, 'біля McDonald’s'], [fuel, 'біля заправки Circle K']] as [Spot, string][]) for (const sure of ['yes', 'likely'] as Sure[]) for (const day of [true, false]) {
+    const quiet = { place: at(s, sure), still: 6 * 60 * MIN, fresh: false, kmh: null, day }, j = judge(signs(quiet));
+    assert.equal(plain(about(j)), `Востаннє Юру бачили ${near}`); assert.equal(j.late, true); assert.match(boardDeed(j, quiet.still, null)[0], /^був біля /);
+    assert.equal(judge(signs({ ...quiet, fresh: true })).late, false); const seen = judge(signs({ ...quiet, shot: shot(2, true) })); assert.equal(seen.late, false, 'his stream shows him now'); assert.match(about(seen), /^Юра/);
+  }
 });
 test('picture: his sign is up only while he really waits for a car', () => {
   const shows = (s: Partial<Signs>) => picture(judge(signs(s)), s.still ?? 0);
   assert.equal(shows({ still: 20 * MIN }), 'yura-hitch', 'his phone tells that he has just stopped at the road');
   assert.equal(shows({ still: 50 * MIN }), 'yura-stand', 'nobody lifts a thumb for an hour');
-  assert.equal(shows({ still: 50 * MIN, look: seen(3, 'waiting', 'road') }), 'yura-hitch', 'the stream shows him waiting');
+  assert.equal(shows({ still: 50 * MIN, day: true, shot: shot(3, false) }), 'yura-hitch', 'the stream shows him outside');
   assert.equal(shows({ fresh: false, kmh: null, still: 20 * MIN }), 'yura-stand', 'a silent phone tells nothing');
-  assert.equal(shows({ still: 20 * MIN, spot: fuel }), 'yura-rest');
-  assert.equal(shows({ still: 5 * MIN, look: seen(3, 'eating', 'gas_station') }), 'yura-rest');
+  assert.equal(shows({ still: 20 * MIN, place: at(mac) }), 'yura-rest');
+  assert.equal(shows({ still: 5 * MIN, place: at(mac), shot: shot(3, true) }), 'yura-rest');
   assert.equal(shows({ car: true, kmh: 90 }), 'car-34'); assert.equal(shows({ kmh: 4 }), 'yura-stand');
 });
-test('deed: every answer has words, sleep is not told, and a line for the board', () => {
-  for (const act of ACTS) for (const room of ROOMS) {
-    const j = judge(signs({ still: 30 * MIN, fresh: false, kmh: null, look: seen(2, act, room) })), t = deed(j);
-    assert.match(t, /^[а-яіїєґ’ ]+$/i, `${act} ${room}: ${t}`);
-    assert.doesNotMatch(t, /спить|спит/i);
-    assert.doesNotMatch(t, /[аеєиіїоуюя] у (?![вф])|[бвгджзйклмнпрстфхцчшщь] в /i, t);
-    assert.ok(boardDeed(j, 30 * MIN, null).every((x) => x.length > 3), `${act} ${room}`);
+test('deed: every answer has words that read well, sleep is not told, and a line for the board', () => {
+  const said = new Set<Act | null>();
+  for (const kind of KINDS) for (const name of ['Назва', null]) for (const sure of ['yes', 'likely', 'open'] as Sure[]) for (const p of [null, shot(2, true), shot(2, true, true), shot(2, false)]) for (const day of [true, false]) for (const gone of [null, { at: NOW, to: 'wc' as const }, { at: NOW, to: 'bath' as const }]) {
+    const a = spot(kind, name), j = judge(signs({ still: 30 * MIN, day, shot: p, gone, place: at(a, sure, sure === 'open' ? [a, mac] : [a]) })), t = plain(about(j)), key = `${kind} ${name} ${sure}: ${t}`; said.add(j.act);
+    assert.match(t, /^Юра,? [а-яіїєґ’ ,]+(McDonald’s)?$/i, key); assert.doesNotMatch(t, /спить|спит|null|undefined| {2}|,,/i, key);
+    assert.doesNotMatch(t, /[аеєиіїоуюя] у (?![вф])[аеєиіїоуюя]|[бвгджзйклмнпрстфхцчшщь] в /i, key);
+    assert.ok(boardDeed(j, 30 * MIN, null).every((x) => x.length > 3), key); if (j.doing === 'rest' && !j.act) assert.equal(j.room, roomOf(kind) ?? 'other_indoor', key);
   }
-  assert.deepEqual(boardDeed(judge(signs({ spot: fuel, still: 134 * MIN })), 134 * MIN, 0), ['біля заправки, 2 год', 'біля заправки']);
-  assert.deepEqual(boardDeed(judge(signs({ still: 20 * MIN })), 20 * MIN, 0), ['чекає на машину']);
-  assert.deepEqual(boardDeed(judge(signs({ still: 130 * MIN })), 130 * MIN, 0), ['стоїть уже 2 год']);
-  assert.deepEqual(boardDeed(judge(signs({ look: seen(1, 'phone', 'gas_station'), still: 9 * MIN })), 9 * MIN, 0), ['сидить у телефоні на заправці', 'сидить у телефоні']);
+  for (const kind of KINDS) for (const name of ['Назва', null]) { const a = spot(kind, name), t = plain(about(judge(signs({ still: 30 * MIN, fresh: false, kmh: null, place: at(a) })))); assert.match(t, /^Востаннє Юру бачили (біля|на|поруч)[а-яіїєґ’ ]*$/i, t); }
+  for (const a of ACTS) if (a !== 'eating' && a !== 'talking') assert.ok(said.has(a), a);
+  const board = (s: Partial<Signs>, t: number) => boardDeed(judge(signs({ ...s, still: t * MIN })), t * MIN, 0);
+  assert.deepEqual(board({ place: at(fuel) }, 134), ['біля заправки, 2 год', 'біля заправки']);
+  assert.deepEqual(board({}, 20), ['чекає на машину']);
+  assert.deepEqual(board({}, 130), ['стоїть уже 2 год']);
+  assert.deepEqual(board({ place: at(mac), shot: shot(2, true, true) }, 60), ['за ноутбуком у фастфуді', 'зараз у фастфуді, 1 год', 'у фастфуді']);
 });

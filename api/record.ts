@@ -1,6 +1,11 @@
 // GET /api/record: Vercel's timer calls this every 15 minutes (vercel.json), so the way is saved also while nobody has the page open.
-import { recent } from '../server/recording.ts';
+import { waitUntil } from '@vercel/functions';
+import { hearMore } from '../server/chat.ts';
+import { stands } from '../server/now.ts';
+import { phone, recent } from '../server/recording.ts';
 
 export async function GET(): Promise<Response> {
-  return Response.json({ points: (await recent()).length }, { headers: { 'cache-control': 'no-store' } });
+  const t = await recent(), p = await phone().catch(() => null), l = t[t.length - 1];
+  if (p && l && stands(p, l[2] * 1e3, Date.now())) waitUntil(hearMore(p.lat, p.lon)); // while he stands: what does the chat call this place?
+  return Response.json({ points: t.length }, { headers: { 'cache-control': 'no-store' } });
 }

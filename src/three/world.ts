@@ -8,7 +8,7 @@ import { bare } from '../core/device.ts';
 import { closely } from '../data/api.ts';
 import { tilesAddress } from '../data/geo.ts';
 import type { Ahead } from '../ui/ahead.ts';
-import type { Cond } from './cond.ts';
+import { roomOf, type Cond } from './cond.ts';
 import { Breath, Fall, beam, glow } from './fall.ts';
 import { Film } from './film.ts';
 import { best, gl, lite, meshes, model, plateUv } from './gl.ts';
@@ -20,7 +20,7 @@ import { homeU } from './real/homes.ts';
 import { Place, type How } from './real/place.ts';
 import { Sky, SkyLight, dir, lightOf, type Light } from './sky.ts';
 import { lie, thawCar, uncover } from './thaw.ts';
-import { AIM, HOME, MIRRORED, REACH, ROAD, Station } from './station.ts';
+import { MIRRORED, ROAD, Station } from './station.ts';
 import { Sound } from './sound.ts';
 import { SEATED, cardOf, poseOf, theYura } from './yura3d.ts';
 
@@ -101,8 +101,8 @@ export class World {
   /** Loads the room, the table and his bare hands. */
   sit(): Promise<void> {
     return (this.seat ??= (async () => {
-      const s = new Station(this.r); await Promise.all([s.ready, this.yura.sitDown(), this.land.ready, this.ready]);
-      s.root.add(this.land.wood()); this.scene.add(s.root); this.yura.root.traverse((o) => o.layers.enable(MIRRORED)); this.pen?.root.traverse((o) => o.layers.enable(MIRRORED));
+      const k = this.c ? roomOf(this.c) : 'station', s = new Station(this.r, k); await Promise.all([s.ready, this.c && poseOf(this.c) === 'type' ? this.yura.open().catch(() => this.yura.sitDown()) : this.yura.sitDown(), this.yura.place(k).catch(() => {}), this.land.ready, this.ready]);
+      s.root.add(s.wood = this.land.wood()); s.wood.visible = k !== 'wc'; this.scene.add(s.root); this.yura.root.traverse((o) => o.layers.enable(MIRRORED)); this.pen?.root.traverse((o) => o.layers.enable(MIRRORED));
       // the room gets ready while the road is still in sight
       if (this.c) for (const o of [s.root, this.yura.root, this.pen?.root, this.hero?.root]) if (o) await prepare(o, this.cam, { scene: this.scene, as: this.into(true, false), gap: 16 });
       this.inn = s; this.seated = true;
@@ -242,6 +242,7 @@ export class World {
   /** One step on the real road. Returns the head of the street lamp next to him. */
   private roam(p: Place, dt: number): Vector3 | null {
     p.go(dt, this.v, this.how, Date.now()); p.tick(); this.bend(); this.fall.blow(this.wind, this.v);
+    if (this.pen && this.mode === 'walk' && !this.outdoors) this.pen.root.position.x = -0.5 * (1 - p.narrow); // on a bridge the penguin keeps right behind him
     const h = p.edge.heads, post = p.u.uPost.value, near = h.map((q) => p.toScene(q.x, q.y, q.z)).sort((a, b) => a.lengthSq() - b.lengthSq()), one = near[0]?.length() < 40 ? near.shift()! : null;
     post.forEach((v, i) => { const q = near[i]; if (q) v.set(q.x, q.y, q.z, 0.62 * this.dark); else v.w = 0; });
     return one ? this.lamp.position.copy(one) : null;
@@ -287,7 +288,7 @@ export class World {
     u.uWet.value = c.temp > -1 || c.fall === 'rain' ? 1 : 0.55; u.uGlint.value = c.cloud > 0.8 && c.sun.alt > 0 ? 0.25 : 1;
     u.uDrift.value = c.temp < -0.5 ? Math.max(0, Math.min(1, (c.wind - 5) / 7)) * Math.min(1, 0.25 + c.snow * 2) : 0; this.bend();
     if (real) {
-      const late = new Date(c.clock).getUTCHours(); real.edge.set(this.how, dark > 0.05); homeU.uDark.value = dark * (late >= 23 || late < 6 ? 0.4 : 1); // at night most people sleep
+      const late = new Date(c.clock).getUTCHours(); real.edge.set(this.how, dark > 0.05); homeU.uDark.value = dark; homeU.uAwake.value = late >= 23 || late < 6 ? 0.35 : late >= 22 ? 0.7 : 1; // at night most people sleep
       real.u.uTown.value = 0.34 * dark; homeU.uTown.value = dark; const h = c.doing === 'rest' ? this.house : null; if (h) { real.u.uHome.value.set(h.x, h.z, h.r, 0.5 * dark); homeU.uHost.value.w = dark; } else { real.u.uHome.value.w = 0; homeU.uHost.value.w = 0; }
       real.u.uIce.value = c.temp > 2 && c.snow < 0.05 ? 0 : 1;
     }
@@ -304,20 +305,23 @@ export class World {
   }
   /** Light of the room: the lamp over his table, the cold light of the forecourt from the window side. */
   private inside(c: Cond, l: Light, snow: number, wet: number): void {
-    const s = this.inn!, on = this.mode === 'rest', day = Math.max(0, Math.min(1, (c.sun.alt + 7) / 9));
+    const s = this.inn!, on = this.mode === 'rest', day = Math.max(0, Math.min(1, (c.sun.alt + 7) / 9)), k = roomOf(c);
+    // he has moved to another place: its room and what stands on the table come first, then the picture changes
+    if (on && s.next !== k) { s.next = k; Promise.all([s.use(k), this.yura.place(k).catch(() => {})]).then(() => { if (s.next !== k) return; if (this.c && this.L && this.mode === 'rest') { this.inside(this.c, this.L, snow, wet); this.layout(); this.view(true); } this.changed(); }).catch(() => { s.next = s.kind; }); }
+    const wc = s.kind === 'wc', hotel = s.kind === 'hotel';
     s.root.visible = on; if (this.real) this.real.root.visible = !on; if (on) { this.land.cape.visible = false; this.cone.visible = false; } else this.cone.visible = true;
     const glow = on ? (s.set(c, l, snow, wet), s.light()) : null; this.yura.light(this.mine ? glow : null); if (!on) { this.fall.roof(0); for (const h of this.heads) { h.color.set('#fff4e6'); h.distance = 110; } return; }
     if (this.pen) meshes(this.pen.root, (_, mat) => { if ('envMap' in mat) (mat as MeshStandardMaterial).envMap = s.env; });
     this.sun.intensity = 0; this.sun.castShadow = false; this.fill.intensity = 0.1 + 0.12 * day;
-    const L = this.lamp, [a, b] = this.heads; L.color.set('#ffd9ae'); L.intensity = 9.5 - 3.5 * day; L.castShadow = true; L.distance = 6; L.angle = 0.95; L.decay = 1.6; L.position.set(0.28, 2.5, -0.62); L.target.position.set(0, 0.72, -0.28);
+    const L = this.lamp, [a, b] = this.heads; L.color.set(wc ? '#f1f6ff' : hotel ? '#ffcb8e' : '#ffd9ae'); L.intensity = wc ? 9 : 9.5 - 3.5 * day; L.castShadow = true; L.distance = 6; L.angle = 0.95; L.decay = 1.6; L.position.set(wc ? 0.05 : 0.28, 2.5, wc ? -0.7 : -0.62); L.target.position.set(0, wc ? 0.4 : 0.72, wc ? 0.3 : -0.28);
     a.color.set('#eaf2ff'); a.position.set(9.1, 4.4, 4.6); a.target.position.set(8.95, 0, 5.2); a.distance = 11; a.angle = 1.25; a.decay = 1.7; a.intensity = c.fuel ? 46 - 26 * day : 0;
-    b.color.copy(new Color(c.fuel ? '#dce9ff' : '#ffd8a8').lerp(l.amb, day)); b.position.set(4.6, 3.3, 1.1); b.target.position.set(0, 1, -0.2); b.distance = 14; b.angle = 0.7; b.decay = 1.7; b.intensity = (c.fuel ? 17 : 5) * (1 - day) + 62 * day;
-    this.fall.roof(c.fuel ? 2 : 1); this.fall.set(c.fall, c.power, this.wind, 0, l.amb.clone().multiplyScalar(0.34 + 0.78 * (1 - l.night)), new Vector3(8.9, 8.4, 6.8), new Color('#e6f0ff').multiplyScalar(c.fuel ? 1.5 - day : 0.15), this.H * this.px * 0.5 / Math.tan((this.cam.fov * Math.PI) / 360));
+    b.color.copy(new Color(c.fuel ? '#dce9ff' : '#ffd8a8').lerp(l.amb, day)); b.position.set(4.6, 3.3, 1.1); b.target.position.set(0, 1, -0.2); b.distance = 14; b.angle = 0.7; b.decay = 1.7; b.intensity = wc ? 0 : (c.fuel ? 17 : 5) * (1 - day) + 62 * day;
+    this.fall.roof(c.fuel ? 2 : 1); this.fall.set(wc ? 'none' : c.fall, wc ? 0 : c.power, this.wind, 0, l.amb.clone().multiplyScalar(0.34 + 0.78 * (1 - l.night)), new Vector3(8.9, 8.4, 6.8), new Color('#e6f0ff').multiplyScalar(c.fuel ? 1.5 - day : 0.15), this.H * this.px * 0.5 / Math.tan((this.cam.fov * Math.PI) / 360));
   }
   /** The blue road sign carries the real distances. */
   private signKey = '';
   private signFace(rows: Ahead[]): void {
-    const f = this.land.sign, key = rows.map((r) => r.name + Math.round(r.km)).join();
+    const f = this.land.sign, key = rows.map((r) => r.name + Math.round(r.km)).join(); this.land.tell(rows.length > 0);
     if (!f || !rows.length || key === this.signKey) return;
     this.signKey = key;
     const mat = f.material as MeshStandardMaterial; plateUv(f); f.geometry.computeBoundingBox();
@@ -345,8 +349,9 @@ export class World {
   }
   /** He sits by the window; his backpack and the penguin beside him, a car at the pump. */
   private table(y: Object3D | null, p: Object3D | undefined, h: Car | null): void {
-    if (y) { this.scene.add(y); y.position.set(0, 0, 0); y.rotation.set(0, Math.PI, 0); const b = this.yura.bag; if (b) { b.visible = true; b.position.set(-0.7, 0, 0.5); b.rotation.y = 0.55; const s = b.userData.card as Object3D | undefined; if (s) { s.rotation.set(Math.PI / 2 - 0.3, -2.95 - 0.55, 0, 'YXZ'); s.position.set(-0.16, 0.18, -0.36); } } }
-    if (p) { this.scene.add(p); p.position.set(0.12, 0, 0.82); p.rotation.y = -2.72; }
+    const wc = this.inn?.kind === 'wc';
+    if (y) { this.scene.add(y); y.position.set(0, 0, 0); y.rotation.set(0, Math.PI, 0); const b = this.yura.bag; if (b) { b.visible = true; b.position.set(wc ? -0.74 : -0.7, 0, wc ? 0.36 : 0.5); b.rotation.y = wc ? 0.12 : 0.55; const s = b.userData.card as Object3D | undefined; if (s) { s.rotation.set(Math.PI / 2 - 0.3, -2.95 - 0.55, 0, 'YXZ'); s.position.set(-0.16, 0.18, -0.36); } } }
+    if (p) { this.scene.add(p); p.position.set(wc ? 0.78 : 0.12, 0, wc ? 0.18 : 0.82); p.rotation.y = wc ? 2.75 : -2.72; }
     if (h) { h.root.visible = !!this.c?.fuel; h.root.position.set(8.95, ROAD.y, 5.2); h.root.rotation.set(0, 0, 0); for (const g of [...h.glows, ...h.tails]) g.material.opacity = 0; for (const m of h.beams) m.emissiveIntensity = 0.15; }
   }
   /** The map and this scene share one Yura: he is here only while the scene is shown. */
@@ -390,11 +395,13 @@ export class World {
   }
   /** The view of the table: he between the window and the counter. */
   private room(tall: boolean, now: boolean): void {
-    this.aim.copy(AIM); this.lift = 0; this.toYaw = HOME.yaw; this.toPitch = HOME.pitch;
+    const V = this.inn!.view, zooms = V.zooms, wc = this.inn!.kind === 'wc'; this.aim.copy(V.aim); this.lift = 0; this.toYaw = V.yaw; this.toPitch = V.pitch;
     const t = Math.tan((this.fov * Math.PI) / 360), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), high = Math.max(0.3, (this.H - this.pads.top - this.pads.bottom) / this.H);
-    this.toZoom = Math.max(REACH.zoom[0], Math.min(REACH.zoom[1], Math.max(tall ? 2.3 : 2.5, 1.5 / (2 * t * high), (tall ? 0.52 : 0.62) / (t * (this.W / this.H) * free) + 0.35)));
-    if (tall) { // on a phone: his hat just below the stream and the note, the table top above the buttons
-      const end = this.H - this.pads.bottom, line = 0.735 * this.pads.top + 0.265 * end + 14; this.toZoom = Math.max(1.9, Math.min(REACH.zoom[1], (this.H * 0.8) / (2 * t * Math.max(60, end - 4 - line))));
+    this.toZoom = Math.max(zooms[0], Math.min(zooms[1], Math.max(tall ? 2.3 : 2.5, 1.5 / (2 * t * high), (tall ? 0.52 : 0.62) / (t * (this.W / this.H) * free) + 0.35)));
+    if (wc) { // the whole door, his things and the penguin
+      this.toZoom = Math.max(zooms[0], Math.min(zooms[1], Math.max(2.2 / (2 * t * high), 1 / (t * (this.W / this.H) * free)))); const mid = (this.pads.top + this.H - this.pads.bottom) / 2 / this.H - 0.5; this.aim.x = tall ? 0.03 : V.aim.x; this.aim.y = Math.max(0.7, Math.min(1.7, 1.04 + mid * 2 * t * this.toZoom));
+    } else if (tall) { // on a phone: his hat just below the stream and the note, the table top above the buttons
+      const end = this.H - this.pads.bottom, line = 0.735 * this.pads.top + 0.265 * end + 14; this.toZoom = Math.max(1.9, Math.min(zooms[1], (this.H * 0.8) / (2 * t * Math.max(60, end - 4 - line))));
       this.aim.x = 0.07; this.aim.z = -0.08; this.aim.y = Math.max(0.9, Math.min(1.3, 1.37 - (((this.pads.top + end) / 2 - line) * 2 * t * this.toZoom) / this.H));
     }
     this.touched = false; if (now) { this.yaw = this.toYaw; this.pitch = this.toPitch; this.zoom = this.toZoom; }
@@ -432,13 +439,13 @@ export class World {
   above: () => void = () => {};
   orbit(dx: number, dy: number): void {
     if (this.trip) { if (this.trip.up) return; this.stay(); }
-    if (this.mode === 'rest') { this.touched = true; this.toYaw = Math.max(REACH.yaw[0], Math.min(REACH.yaw[1], this.toYaw - dx * 0.0034)); this.toPitch = Math.max(REACH.pitch[0], Math.min(REACH.pitch[1], this.toPitch + dy * 0.003)); return; }
+    if (this.mode === 'rest') { this.touched = true; const V = this.inn!.view; this.toYaw = Math.max(V.yaws[0], Math.min(V.yaws[1], this.toYaw - dx * 0.0034)); this.toPitch = Math.max(V.pitches[0], Math.min(V.pitches[1], this.toPitch + dy * 0.003)); return; }
     this.touched = true; this.toYaw -= dx * 0.0052; this.toPitch = Math.max(-0.12, Math.min(1.15 + 0.3 * this.up, this.toPitch + dy * 0.0042));
   }
   dolly(k: number): void {
     if (this.trip) { if (this.trip.up) return; this.stay(); }
     this.touched = true; if (this.mode === 'rest') {
-      this.toZoom = Math.max(REACH.zoom[0], Math.min(REACH.zoom[1], this.toZoom * k)); this.push = this.toZoom < REACH.zoom[1] ? 0 : Math.max(0, this.push + Math.log(k)); if (this.push > 0.5 && this.door) { this.push = 0; void this.go(true); } return; // whoever steps back further than the room is deep stands outside
+      const Z = this.inn!.view.zooms; this.toZoom = Math.max(Z[0], Math.min(Z[1], this.toZoom * k)); this.push = this.toZoom < Z[1] ? 0 : Math.max(0, this.push + Math.log(k)); if (this.push > 0.5 && this.door) { this.push = 0; void this.go(true); } return; // whoever steps back further than the room is deep stands outside
     }
     if (this.outdoors && k < 1 && this.toZoom < 24) { void this.go(false); return; }
     this.toZoom = Math.max(this.mode === 'car' ? 4.6 : 1.5, Math.min(this.there ? 700 : 18, this.toZoom * k)); if (this.there && k > 1 && this.toZoom > 640) this.above();
@@ -451,7 +458,7 @@ export class World {
   /** A still of this moment for the share card. */
   photo(w: number, h: number, pads: Pads): HTMLCanvasElement {
     const { W, H, pads: was, touched, toYaw, toPitch, toZoom } = this, c = document.createElement('canvas');
-    this.touched = false; this.resize(w, h, pads, 1); this.posing = true; this.inn?.star(false); if (this.goal) this.yura.strike('cheer', 1.1); else if (this.mode === 'rest') this.yura.strike(this.c?.act === 'eating' ? 'eat' : 'rest', this.c?.act === 'eating' ? 4.6 : 12.6);
+    this.touched = false; this.resize(w, h, pads, 1); this.posing = true; this.inn?.star(false); if (this.goal) this.yura.strike('cheer', 1.1); else if (this.mode === 'rest') { const p = poseOf(this.c!); this.yura.strike(p, p === 'eat' ? 4.6 : p === 'type' ? 19.8 : 12.6); }
     for (let i = 0; i < 4; i++) this.render(33);
     this.posing = false; this.inn?.star(true);
     c.width = w; c.height = h; c.getContext('2d')!.drawImage(this.r.domElement, 0, 0, w, h);
@@ -510,8 +517,10 @@ export class World {
         h.intensity = 69 * dark; h.angle = 1.4; h.decay = 1.25;
       });
     } else if (this.goal) { // a floodlight at the foot of the globe
-      this.heads.forEach((h, i) => { h.position.set(-0.6, 0.35, 8.6); h.target.position.set(-3.1, 4.2, 13.5); h.intensity = i ? 0 : 112 * dark; h.angle = 0.34; h.decay = 1.51; });
+      if (this.land.beacon) this.land.beacon.emissiveIntensity = 0.62 * dark;
+      this.heads.forEach((h, i) => { h.position.set(i ? -6.6 : -0.6, 0.35, i ? 9.6 : 8.6); h.target.position.set(-3, i ? 1.6 : 3.4, 13.5); h.color.set('#ffdcae'); h.intensity = (i ? 46 : 92) * dark; h.angle = i ? 0.42 : 0.36; h.decay = 1.51; });
     } else for (const h of this.heads) h.intensity = 0;
+    if (!this.goal && this.mode !== 'rest') for (const h of this.heads) h.color.set('#fff4e6');
     const fogK = this.c ? 1 + 1.6 * Math.max(this.c.fog, this.c.power * 0.6) : 1;
     for (const k of this.mode === 'rest' ? this.cars : [this.hero, ...this.cars]) if (k?.root.visible) {
       const f = new Vector3(0, 0, 1).applyQuaternion(k.root.quaternion), to = new Vector3().copy(this.cam.position).sub(k.root.position).normalize(), a = f.dot(to), d = this.cam.position.distanceTo(k.root.position), far = Math.min(3.2, 0.8 + d / 45), low = this.film ? 0.14 : 0.35, eye = low + (1 - low) * Math.max(0, Math.min(1, (d - 7) / 16)); // close up the haze would hide the car itself
@@ -577,13 +586,18 @@ export class World {
     if (this.film && this.level(this.slow).film) {
       const far = this.mode === 'car' ? 0.35 : 1, near = Math.min(1, 6 / this.zoom), n = this.L.night;
       this.film.render(this.scene, this.cam, { focus: p.distanceTo(this.target) + 10.5, blur: 3.8 * far * near * (1 - 0.3 * n), sky: 1 - 0.95 * n, glow: 0.35 + 0.45 * n, ao: 1, t: this.t });
-    } else this.r.render(this.scene, this.cam);
+    } else this.plain(this.cam);
     if (this.sound.on) {
       let best: Car | null = null; for (const k of this.cars) if (k.on && (!best || Math.abs(k.z) < Math.abs(best.z))) best = k;
       const right = new Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion);
       this.sound.tick(dt, { wind: this.wind.length(), gust: 0.5 + 0.5 * Math.sin(this.t * 0.37) * Math.sin(this.t * 0.23 + 1), driving: this.mode === 'car', walking: this.mode === 'walk', speed: this.v, car: best ? { d: best.root.position.length(), side: Math.max(-1, Math.min(1, best.root.position.dot(right) / 12)) } : null });
     }
     this.pacer(dtMs - pause); this.jump(); for (const f of this.over.splice(0)) f();
+  }
+  /** Without the film: the edges of trees leave holes in the picture through which the bright page behind it would shine, so they are closed. */
+  private plain(cam: PerspectiveCamera): void {
+    this.r.render(this.scene, cam); const g = this.r.getContext();
+    g.colorMask(false, false, false, true); g.clearColor(0, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); g.colorMask(true, true, true, true); g.clearColor(0, 0, 0, 0); // as three.js believes them to be
   }
   /** On the way from the map he shrinks from the figure that stands on it to a man beside a road. */
   private size(dt: number): void {
@@ -605,12 +619,12 @@ export class World {
   private indoors(dt: number, c: Cond): void {
     this.tag(0, 0, false); const s = this.inn!, L = this.L!, cam = this.cam, fine = !!this.film && this.level(this.slow).film; s.tick(); this.land.sway.value += dt * (0.7 + this.wind.length() * 0.17); this.traffic(dt);
     this.yura.update(dt, cam.position, this.posing); this.pen?.mixer.update(dt); this.breath.tick(dt, null, this.wind, this.wind, c.temp, L.amb, cam);
-    const e = 1 - Math.exp(-dt * 6); if (!this.touched) this.toYaw = HOME.yaw + Math.sin(this.t * 0.11) * 0.035;
+    const e = 1 - Math.exp(-dt * 6); if (!this.touched) this.toYaw = s.view.yaw + Math.sin(this.t * 0.11) * 0.035;
     this.yaw += (this.toYaw - this.yaw) * e; this.pitch += (this.toPitch - this.pitch) * e; this.zoom += (this.toZoom - this.zoom) * e;
     const cp = Math.cos(this.pitch), p = cam.position.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp).multiplyScalar(this.zoom).add(this.target.copy(this.aim)); p.y += Math.sin(this.t * 0.7) * 0.003;
     cam.lookAt(this.target); cam.updateMatrixWorld(); this.fill.position.copy(p).add(new Vector3(0, 1.2, 0)); this.fill.target.position.copy(this.target); this.sky.tick(this.t); this.fall.tick(dt, this.t);
     s.reflect(this.scene, cam, this.W * this.px, this.H * this.px, fine);
-    if (fine) this.film!.render(this.scene, cam, { focus: this.zoom + 0.9, blur: 3.2 * Math.min(1, 2.5 / this.zoom), sky: 1 - 0.8 * L.night, glow: 0.3 + 0.2 * L.night, ao: 0.45, t: this.t }); else this.r.render(this.scene, cam);
+    if (fine) this.film!.render(this.scene, cam, { focus: this.zoom + 0.9, blur: 3.2 * Math.min(1, 2.5 / this.zoom), sky: 1 - 0.8 * L.night, glow: 0.3 + 0.2 * L.night, ao: 0.45, t: this.t }); else this.plain(cam);
     this.jump(); if (!this.sound.on) return; let best: Car | null = null; for (const k of this.cars) if (k.on && (!best || Math.abs(k.z) < Math.abs(best.z))) best = k;
     const right = new Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     this.sound.tick(dt, { wind: this.wind.length(), gust: 0.5 + 0.5 * Math.sin(this.t * 0.37) * Math.sin(this.t * 0.23 + 1), driving: false, walking: false, inside: true, speed: 0, car: best ? { d: best.root.position.length() * 0.6, side: Math.max(-1, Math.min(1, best.root.position.dot(right) / 12)) } : null });

@@ -12,6 +12,7 @@ export interface Forecast {
   /** share of futures that reach Nordkapp before the deadline, 0..1 */
   p: number;
   early: number; mid: number; late: number; // finish: 10th, 50th and 90th percentile, unix ms
+  ends: number[]; // finish: every percentile from 0 to 100
   marks: { early: number; mid: number; late: number }[]; // the same for each requested distance
   fan: { t: number; lo: number; mid: number; hi: number }[]; // km covered from now
   histDays: number;
@@ -91,7 +92,7 @@ export function forecast(trk: TrackPt[], now: number, rem: number, marks: number
   mEta.forEach((a) => a.sort());
   return {
     runs, p: ok / runs,
-    early: q(eta, 0.1), mid: q(eta, 0.5), late: q(eta, 0.9),
+    early: q(eta, 0.1), mid: q(eta, 0.5), late: q(eta, 0.9), ends: Array.from({ length: 101 }, (_, i) => q(eta, i / 100)),
     marks: mEta.map((a) => ({ early: q(a, 0.1), mid: q(a, 0.5), late: q(a, 0.9) })),
     fan: fan.map((a, b) => { a.sort(); return { t: now + b * BLOCK * H, lo: q(a, 0.1), mid: q(a, 0.5), hi: q(a, 0.9) }; }),
     histDays: hours / 24,

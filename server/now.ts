@@ -1,24 +1,30 @@
 // Puts the first answer together. Every part may be missing: a silent source leaves its field empty and nothing else.
 import shapes from '../public/data/lands.json' with { type: 'json' };
 import { TILES } from '../src/core/config.ts';
-import { together, type Look, type Spot } from '../src/core/doing.ts';
 import { dist } from '../src/core/route.ts';
 import type { TrackPt } from '../src/core/track.ts';
-import { placeAt, spotAt, tilesFrom } from '../src/data/around.ts';
+import { local, where, type Spot } from '../src/core/where.ts';
+import type { Heard } from '../src/core/words.ts';
+import { placeAt, spotsAt, tilesFrom } from '../src/data/around.ts';
 import { landAt, useShapes, type Shapes } from '../src/data/geo.ts';
 import type { Place } from '../src/data/names.ts';
 import type { Now } from '../src/data/now.ts';
+import { elementsAround, spotsOf, type El } from './osm.ts';
 
 export interface Raw { lat: number; lon: number; at: number; kmh: number | null; heading: number | null; alt: number | null; car: boolean }
-export interface Around { place: Place | null; spot: Spot | null }
 export interface Sources {
   /** the newest point of his phone, null while he hides it */
   phone(): Promise<Raw | null>;
   /** the end of the shared recording */
   last(): Promise<TrackPt>;
   tiles(): Promise<string | null>;
-  around(tiles: string, lat: number, lon: number): Promise<Around>;
-  looks: Look[]; eyes: boolean;
+  place(tiles: string, lat: number, lon: number): Promise<Place | null>;
+  /** every place around him; asked only while he stands */
+  spots(tiles: string | null, lat: number, lon: number): Promise<Spot[]>;
+  /** what the chat of his stream has said about this place so far */
+  heard(lat: number, lon: number): Promise<Heard | null>;
+  /** when he reached the globe, by the recording; null before that */
+  goal?(): Promise<number | null>;
 }
 
 useShapes(shapes as unknown as Shapes);
@@ -29,24 +35,48 @@ export async function tileUrl(): Promise<string | null> {
   try { const d = (await (await fetch(TILES, { signal: AbortSignal.timeout(5000) })).json()) as { tiles?: string[] }; if (d.tiles?.[0]) { url = d.tiles[0]; urlAt = Date.now(); } } catch { /* the one from before still works */ }
   return url;
 }
-let seen: { lat: number; lon: number; a: Around } | null = null;
-export async function aroundAt(tiles: string, lat: number, lon: number): Promise<Around> {
-  if (seen && dist(seen.lat, seen.lon, lat, lon) < 0.03) return seen.a;
-  const get = tilesFrom(tiles), [place, spot] = await Promise.allSettled([placeAt(get, lat, lon), spotAt(get, lat, lon)]);
-  const a = { place: place.status === 'fulfilled' ? place.value : null, spot: spot.status === 'fulfilled' ? spot.value : null };
-  if (place.status === 'fulfilled' && spot.status === 'fulfilled') seen = { lat, lon, a };
-  return a;
+let town: { lat: number; lon: number; p: Place | null } | null = null;
+export async function placeOf(tiles: string, lat: number, lon: number): Promise<Place | null> {
+  if (town && dist(town.lat, town.lon, lat, lon) < 0.03) return town.p;
+  const p = await placeAt(tilesFrom(tiles), lat, lon); town = { lat, lon, p }; return p;
+}
+
+/** What OpenStreetMap has told about the last few places. It is asked once for each: the distances are counted again for every point. */
+interface Known { lat: number; lon: number; all: El[] }
+const known: Known[] = [], NEAR = 0.08; let refused = 0;
+/** store: a memory that all processes share */
+export interface Store { get(): Promise<Known | null>; set(k: Known): Promise<void> }
+export async function spotsHere(store: Store, tiles: string | null, lat: number, lon: number): Promise<Spot[]> {
+  const near = (k: Known | null | undefined): k is Known => !!k && dist(k.lat, k.lon, lat, lon) < NEAR;
+  let k = known.find(near);
+  if (!k) { const s = await store.get().catch(() => null); if (near(s)) known.push((k = s)); }
+  if (!k && Date.now() - refused > 60e3) {
+    try { k = { lat, lon, all: await elementsAround(lat, lon) }; known.push(k); await store.set(k).catch(() => {}); } catch { refused = Date.now(); } // asked too often or out of order: again in a minute
+  }
+  if (known.length > 6) known.shift();
+  return k ? spotsOf(k.all, lat, lon) : tiles ? spotsAt(tilesFrom(tiles), lat, lon) : [];
+}
+
+/** he stands: his point has stayed within 100 m for two minutes, and the phone does not say that he rolls on */
+export const stands = (p: Raw, since: number, now: number): boolean => now - since > 2 * 60e3 && !((p.kmh ?? 0) > 10 && now - p.at < 2 * 60e3);
+/** the likeliest places, and those next to him that he hardly sits in: a sight, a stop */
+function best(all: Spot[], p: Raw, since: number, now: number, tz: string | undefined, heard: Heard | null): Spot[] {
+  const v = where(all, { kmh: p.kmh, still: now - since, fresh: now - p.at < 2 * 60e3 }, tz ? local(now, tz) : null, { heard }), out = v.near.slice(0, 12);
+  for (const s of all) if (out.length < 20 && !out.includes(s) && (s.name || s.kind === 'wc')) out.push(s);
+  return out.sort((a, b) => a.m - b.m).map((s) => (s.kind === 'hotel' || s.kind === 'wc' ? { ...s, name: null } : s)); // in which hotel he sleeps is nobody's business, and the name of a restroom is the name of the house it is in
 }
 
 export async function answer(s: Sources, now = Date.now()): Promise<Now> {
-  const [phone, last, tiles] = await Promise.all([s.phone().catch(() => null), s.last(), s.tiles().catch(() => null)]);
+  const [phone, last, tiles, goal] = await Promise.all([s.phone().catch(() => null), s.last(), s.tiles().catch(() => null), s.goal?.().catch(() => null) ?? null]);
   const p: Raw = phone ?? { lat: last[0], lon: last[1], at: last[2] * 1e3, kmh: null, heading: null, alt: null, car: false };
-  const a = tiles ? await s.around(tiles, p.lat, p.lon).catch(() => null) : null;
+  const since = Math.min(now, dist(last[0], last[1], p.lat, p.lon) < 0.15 ? last[2] * 1e3 : p.at), still = stands(p, since, now), land = landAt(p.lat, p.lon);
+  const [place, all, heard] = await Promise.all([
+    tiles ? s.place(tiles, p.lat, p.lon).catch(() => null) : null,
+    still && phone ? s.spots(tiles, p.lat, p.lon).catch(() => []) : [], // when he hides where he is, nobody guesses it either
+    still && phone ? s.heard(p.lat, p.lon).catch(() => null) : null,
+  ]);
   return {
-    lat: p.lat, lon: p.lon, at: Math.min(p.at, now), kmh: p.kmh, heading: p.heading, alt: p.alt, car: p.car, hidden: !phone,
-    since: Math.min(now, dist(last[0], last[1], p.lat, p.lon) < 0.15 ? last[2] * 1e3 : p.at),
-    place: a?.place ?? null, land: landAt(p.lat, p.lon)?.id ?? null, spot: a?.spot ?? null,
-    look: phone ? together(s.looks, now) : null, // when he hides where he is, nobody tells what kind of place it is either
-    eyes: s.eyes, tiles,
+    lat: p.lat, lon: p.lon, at: Math.min(p.at, now), kmh: p.kmh, heading: p.heading, alt: p.alt, car: p.car, hidden: !phone, since,
+    place, land: land?.id ?? null, goal, spots: best(all, p, since, now, land?.tz, heard), heard, tiles,
   };
 }

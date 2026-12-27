@@ -1,5 +1,6 @@
-// The first answer of our server: where he is, what stands around him and what his stream shows, in one small file that is the same for everybody.
-import type { Look, Spot } from '../core/doing.ts';
+// The first answer of our server: where he is, what stands around him and what the chat says about it, in one small file that is the same for everybody.
+import type { Spot } from '../core/where.ts';
+import type { Heard } from '../core/words.ts';
 import type { Place } from './names.ts';
 
 export interface Now {
@@ -11,9 +12,13 @@ export interface Now {
   hidden: boolean;
   /** since when he has been within 100 m of it, unix ms */
   since: number;
-  place: Place | null; land: string | null; spot: Spot | null; look: Look | null;
-  /** somebody looks at his stream: the page then says so in its sources */
-  eyes: boolean;
+  place: Place | null; land: string | null;
+  /** when he reached the globe of Nordkapp, unix ms; null before that */
+  goal?: number | null;
+  /** every place around him where he may be, nearest first; empty while he drives or hides where he is */
+  spots: Spot[];
+  /** which places people in the chat of his stream have named since he came here */
+  heard: Heard | null;
   /** address of the vector tiles, so that the map can start without asking for it */
   tiles: string | null;
 }

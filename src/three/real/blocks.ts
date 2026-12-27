@@ -26,7 +26,7 @@ export class Blocks {
   /** which trees grow at this latitude: the share of spruces and of pines, how many of the birches are the low ones, and how much of the forest is left */
   private mix: { spruce: number; pine: number; low: number; any: number };
   constructor(p: Place, land: Land, road: Material, lat: number) { this.p = p; this.land = land; this.road = road; this.wood = homeMat(p.cover, p.u); this.mix = { spruce: 0.55 * (1 - smooth(66.2, 68.6, lat)), pine: (0.24 + 0.3 * smooth(65.9, 67.6, lat)) * (1 - smooth(69.2, 70.25, lat)), low: smooth(67.3, 69.5, lat), any: 1 - smooth(70.5, 70.88, lat) }; void this.sow();
-    this.sample(new Mesh(empty({ position: 3, normal: 3, uv: 2, color: 3, aWall: 4 }), this.wood), !lite); this.sample(new Mesh(empty({ position: 3, normal: 3, uv: 2, aP: 4, aRoad: 4 }), road), false); }
+    this.sample(new Mesh(empty({ position: 3, normal: 3, uv: 2, color: 3, aWall: 4, aDoor: 1 }), this.wood), !lite); this.sample(new Mesh(empty({ position: 3, normal: 3, uv: 2, aP: 4, aRoad: 4 }), road), false); }
   /** Nothing to see: from these the graphics card learns every kind of thing that may come up on his way, so the first house or tree does not stop the picture. */
   private sample(m: Mesh, shadow: boolean): void { m.visible = false; m.receiveShadow = true; m.castShadow = shadow; this.samples.push(m); this.root.add(m); }
   private samples: Mesh[] = [];

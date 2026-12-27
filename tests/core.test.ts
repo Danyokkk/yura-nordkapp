@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { TOTAL } from '../src/core/config.ts';
 import { CUM, LANDS, LAST, R, cpIdx, cpKm, dist, lands, nextIdx, parseState, pointAt, project, ser, step } from '../src/core/route.ts';
 import { chance, mode, speedOf, type Fix } from '../src/core/pace.ts';
-import { cleanTrack, gpx, merge, parseTrack, record, roadKm, trackAt, trackCum, type TrackPt } from '../src/core/track.ts';
+import { cleanTrack, gpx, journey, merge, parseTrack, record, roadKm, trackAt, trackCum, type TrackPt } from '../src/core/track.ts';
 import { dhms, fmtTemp, plural, span, uptimeMs } from '../src/core/format.ts';
-import { RoadPlanner, decode, nearest, type RoadPt } from '../src/core/roads.ts';
+import { RoadPlanner, along, decode, nearest, type RoadPt } from '../src/core/roads.ts';
 import { auroraReach, dayInfo, moonPos, sunPos } from '../src/core/sun.ts';
 import { forecast } from '../src/core/forecast.ts';
 import { snowLoad } from '../src/data/weather.ts';
@@ -174,6 +174,19 @@ test('road planner: splits at Yura, moves vertices as he drives, survives a fail
   assert.ok(!bad.road && bad.roadRem === null && bad.lines(st).next.length > 1);
 });
 
+test('after the globe: the journey ends there, his way home does not belong to it', async () => {
+  const P = (lat: number, lon: number, k: number): TrackPt => [lat, lon, Date.parse('2026-12-30T12:00:00+02:00') / 1e3 + k * 600];
+  const up = [P(70.5, 25.1, 0), P(71, 25.7, 1), P(71.155, 25.779, 2)], top = [P(71.1696, 25.7831, 3), P(71.1709, 25.7829, 4)], home = [P(71.1, 25.75, 5), P(70.4, 25, 9), P(71.1709, 25.7829, 40)];
+  assert.deepEqual(journey(up), { trk: up, at: null }); assert.equal(journey([P(71.17, 25, 0)]).at, null, 'as far north, but 28 km west of it');
+  const j = journey([...up, ...top, ...home]); assert.deepEqual(j.trk, [...up, ...top]); assert.equal(j.at, top[0][2] * 1e3);
+  // somebody opens the page when he is already back in Rovaniemi: the whole way is asked for once and drawn to Nordkapp, not back to him
+  const way = R.map((r): RoadPt => [...r.via, 0]), asked: unknown[] = [], st: any = { done: TOTAL, lat: 66.5, lon: 25.73, at: T, follow: true };
+  const p = new RoadPlanner(async (pts, n) => { asked.push(pts.length, n); return way; }, () => {}); p.plan(st); assert.equal(p.waiting, false);
+  await new Promise((r) => setTimeout(r, 5)); p.plan(st); assert.deepEqual(asked, [R.length, R.length]); assert.equal(p.roadRem, null);
+  const q = new RoadPlanner(async () => { throw Error('down'); }, () => {}); assert.ok(q.restore(way, R.length, st));
+  for (const l of [p.lines(st), q.lines(st)]) { const e = l.done[l.done.length - 1]; assert.deepEqual([e[0], e[1], l.next.length, l.plan.length], [...R[LAST].via, 0, 0]); }
+});
+
 test('sun, polar night and moon', () => {
   const noon = Date.UTC(2026, 11, 25, 12);
   const s = dayInfo(noon, 62.339, 17.355); // Open-Meteo: 08:19 - 13:21 UTC
@@ -205,4 +218,20 @@ test('snow on the branches follows snowfall, thaw, rain and wind', () => {
   assert.ok(snowLoad(T, row(-3), day(20, 30, 1), row(0), row(45), now) < 0.1); // a storm blows it away
   assert.equal(snowLoad(T, T.map((_, i) => (i < 60 ? -5 : 4)), day(10, 30, 1), row(0), row(5), now), 0); // thaw after a snowy night
   assert.equal(snowLoad(T, row(-3), day(80, 90, 1), row(0), row(5), 79 * H), 0); // the future does not count
+});
+
+test('roads: bends are kept, and he follows them from one place to the next', () => {
+  // a straight kilometre, then a bend of 90 degrees with a radius of 200 metres, then another straight kilometre: a vertex every 10 metres
+  const pts: [number, number][] = [], k = Math.cos((65 * Math.PI) / 180) * 111.32, put = (x: number, y: number) => pts.push([65 + y / 111.32, 22 + x / k]);
+  for (let s = 0; s < 1; s += 0.01) put(0, s); for (let a = 0; a < 90; a += 3) put(0.2 - 0.2 * Math.cos((a * Math.PI) / 180), 1 + 0.2 * Math.sin((a * Math.PI) / 180)); for (let s = 0; s <= 1; s += 0.01) put(0.2 + s, 1.2);
+  let la = 0, lo = 0, str = ''; const enc = (v: number) => { v = v < 0 ? ~(v << 1) : v << 1; for (; v >= 32; v >>= 5) str += String.fromCharCode((32 | (v & 31)) + 63); str += String.fromCharCode(v + 63); };
+  for (const [p, q] of pts) { const A = Math.round(p * 1e5), B = Math.round(q * 1e5); enc(A - la); enc(B - lo); la = A; lo = B; }
+  const all = decode(str, 0), few = decode(str), bent = decode(str, 0.15, 0.003), worst = (l: RoadPt[]) => Math.max(...all.map((p) => nearest(l, p[0], p[1]).d));
+  assert.equal(all.length, pts.length); assert.ok(few.length < 20 && worst(few) > 0.008, `${few.length} ${worst(few)}`); assert.ok(bent.length < 32 && worst(bent) < 0.0045, `${bent.length} ${worst(bent)}`);
+  assert.deepEqual(bent.filter((p) => !p[3]), few, 'without the extra bends it is the road along which the original site counts');
+  near(bent.at(-1)![2], all.at(-1)![2], 1e-9); assert.ok(bent.every((p, i) => !i || p[2] > bent[i - 1][2])); // the kilometres stay the same
+  const a = [65 + 0.8 / 111.32, 22 + 0.01 / k], b = [65 + 1.2 / 111.32, 22 + 0.6 / k], w = along(all, a, b)!; assert.ok(w.length > 40); assert.deepEqual([w[0], w.at(-1)], [a, b]);
+  const back = along(all, b, a)!; assert.ok(Math.abs(back.length - w.length) < 2 && back[1][1] > back.at(-2)![1]);
+  assert.equal(along(all, [65, 22.1], b), null); // he is not on this road
+  assert.equal(along(all, a, a)!.length, 2);
 });

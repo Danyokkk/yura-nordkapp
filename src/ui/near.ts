@@ -1,10 +1,11 @@
 // The «Поруч» view: loads the 3D world only when it is needed, feeds it with live data, handles fingers and mouse.
 import { bare } from '../core/device.ts';
+import { kindName, nameOf } from '../core/deed.ts';
 import { doing, on, pos, scene, setFollow } from '../live.ts';
 import { ahead } from './ahead.ts';
 import { $, calm, h, put, wide } from './dom.ts';
 import { icon } from './icons.ts';
-import { cond, roadBearing } from '../three/cond.ts';
+import { cond, roadBearing, roomOf, type Cond } from '../three/cond.ts';
 import type { Pads, Sight, World } from '../three/world.ts';
 
 let world: World | null = null, making: Promise<World> | null = null, canvas: HTMLCanvasElement | null = null;
@@ -41,9 +42,15 @@ const box = $('world');
 const ui = h('<div class="near-ui" hidden></div>'); document.querySelector('.scrim')!.after(ui);
 
 /** what is real in this picture and what is drawn */
-const note = (goal: boolean, room: '' | 'fuel' | 'room'): void => {
-  const p = ui.querySelector('.near-note span'); if (!p) return; const real = !goal && !room && !!world?.there; ui.toggleAttribute('data-real', real);
-  const guess = real ? world!.guess : ''; put(p, guess === 'tunnel' ? 'Юра в тунелі, там GPS не працює. Тут видно дорогу перед в’їздом.' : guess ? 'Телефон Юри мовчить, тож де машина зараз, показано приблизно. Дорога, рельєф і будинки справжні.' : real ? 'Дорога, рельєф, будинки й погода справжні, дерева та фасади домальовані.' : goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? `Погода, світло й годинник справжні, ${room === 'fuel' ? 'заправка' : 'кімната'} і їжа домальовані.` : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');
+const INDOORS = { station: 'Погода, світло й годинник справжні, кімната і їжа домальовані.', burger: 'Погода й світло справжні, заклад і їжа домальовані.', hotel: 'Погода й світло справжні, кімната домальована.', wc: 'Юра відійшов, його речі чекають під дверима. Кімната домальована.' };
+const note = (c: Cond, indoor: boolean): void => {
+  const { goal } = c, room = indoor ? roomOf(c) : null, p = ui.querySelector('.near-note span'); ui.toggleAttribute('data-away', room === 'wc'); if (!p) return; const real = !goal && !room && !!world?.there; ui.toggleAttribute('data-real', real);
+  const guess = real ? world!.guess : ''; put(p, guess === 'tunnel' ? 'Юра в тунелі, там GPS не працює. Тут видно дорогу перед в’їздом.' : guess ? 'Телефон Юри мовчить, тож де машина зараз, показано приблизно. Дорога, рельєф і будинки справжні.' : real ? 'Дорога, рельєф, будинки й погода справжні, дерева та фасади домальовані.' : goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? (c.fuel && room === 'station' ? 'Погода, світло й годинник справжні, заправка і їжа домальовані.' : INDOORS[room]) : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');
+};
+/** the sign over the house he sits in, no surer than the rest of the page */
+const houseSign = (): [string, string] => {
+  const s = scene(); if (!s.spot) return [s.late ? 'Остання точка' : 'Юра тут', '']; const n = s.spot.kind === 'hotel' ? null : nameOf(s.spot, 26), what = kindName(s.spot.kind);
+  return [n ?? what[0].toUpperCase() + what.slice(1), s.late ? 'Тут Юру бачили востаннє' : s.sure === 'open' ? 'Юра тут або зовсім поруч' : s.by === 'stream' && s.sure === 'yes' ? 'Юра всередині' : 'Юра, схоже, всередині'];
 };
 /** The picture that has just been drawn, to lay it over whatever comes next. */
 function copy(cv: HTMLCanvasElement): HTMLCanvasElement { const c = h<HTMLCanvasElement>('<canvas class="near-last"></canvas>'), k = Math.min(1, 1600 / cv.width); c.width = cv.width * k; c.height = cv.height * k; c.getContext('2d')!.drawImage(cv, 0, 0, c.width, c.height); return c; }
@@ -68,9 +75,9 @@ function make(): Promise<World> {
     const [{ World }, { gl, onBack }, { lie, uncover }] = await Promise.all([import('../three/world.ts'), import('../three/gl.ts'), import('../three/thaw.ts')]);
     const w = await World.make(); canvas = gl().domElement;
     feed = () => {
-      const c = cond(), side = ui.hasAttribute('data-outside'); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); ui.toggleAttribute('data-house', w.door); ui.toggleAttribute('data-outside', w.outside); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      const c = cond(), side = ui.hasAttribute('data-outside'); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); ui.toggleAttribute('data-house', w.door); ui.toggleAttribute('data-outside', w.outside); note(c, w.indoor);
       if (side !== w.outside && open && !leaving) w.free((used = pads(w.outside))); keep = null;
-      const g = ui.querySelector('#near-door span'), t = ui.querySelector('.near-house'); if (g) put(g, w.outside ? 'Зайти до Юри' : 'Вийти надвір'); if (t) { put(t.querySelector('b')!, c.spot ?? 'Юра тут'); put(t.querySelector('span')!, !c.spot ? '' : c.by === 'map' ? 'Юра, схоже, всередині' : 'Юра всередині'); }
+      const g = ui.querySelector('#near-door span'), t = ui.querySelector('.near-house'); if (g) put(g, w.outside ? 'Зайти до Юри' : 'Вийти надвір'); if (t) { const [a, b] = houseSign(); put(t.querySelector('b')!, a); put(t.querySelector('span')!, b); }
       const d = w.indoor || c.sun.alt < -1.5; if (d !== dark) { dark = d; inked(); }
     };
     w.still = fade; w.tag = (x, y, v) => {

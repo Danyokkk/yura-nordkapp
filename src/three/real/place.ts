@@ -84,14 +84,16 @@ export class Place {
     this.under = w.how === 'car' && !!below(this.atlas.net.ways, x, z); if (this.under && this.main?.c.gate) { this.news = { at: w.at, x, z, s: (this.main.c.n - 16) * STEP, how: w.how }; return true; } // the scene waits at the mouth of the tunnel
     if (Math.hypot(x - this.x, z - this.z) > 3500) return false;
     const word = { at: w.at, x, z, s: this.s, how: w.how };
-    if (this.main) { const q = project(this.main.c, x, z, this.s, 3600); if (q.d < (w.how === 'car' ? 60 : 25)) { this.news = { ...word, s: q.s }; if (w.how === 'stand') this.halt(q.s); return true; } }
+    if (this.main) { const q = project(this.main.c, x, z, this.s, 3600); if (q.d < (w.how === 'car' ? 60 : 25)) { const at = w.how === 'stand' ? this.main.foot(q.s) : q.s; this.news = { ...word, s: at }; if (w.how === 'stand') this.halt(at); return true; } }
     else if (n && w.how !== 'car' && Math.hypot(x - n.x, z - n.z) < 12) { this.news = word; return true; }
     this.news = word; void this.turn(w, x, z); return true;
   }
   /** the snow makes room for him where he waits */
   private halt(s: number): void { this.main?.halt(s); }
   /** metres to the left of the middle of the road when he stands beside it, walks on its edge or sits in a car */
-  side(how: How): number { const h = this.main?.at(this.s).half ?? 0; return !this.main ? 0 : how === 'car' ? -laneOf(h) : -(h + (how === 'walk' ? 0.52 : 1.55)); }
+  side(how: How): number { const m = this.main; if (!m) return 0; const h = m.at(this.s).half, b = this.narrow; return how === 'car' ? -laneOf(h) : -(h + (how === 'walk' ? 0.52 : 1.55) * (1 - b) + 0.16 * b); }
+  /** 0..1: he is on a bridge, between the cars and the rail */
+  get narrow(): number { return this.main?.bridge(this.s) ?? 0; }
   private jump(s: number): void { if (this.hidden) return; this.hidden = true; this.cut(() => { this.hidden = false; this.s = s; }); }
   /** Moves him on: with his own speed, a little faster or slower until he is where his phone says he is. */
   go(dt: number, v: number, how: How, now: number): void {
@@ -136,7 +138,7 @@ export class Place {
       if (at && this.main?.c.used.has(at.at.way)) { const q = project(this.main.c, x, z, this.s, 3600), p = this.main.at(q.s); if (q.d < 90 && p.ux * hx + p.uz * hz > -0.3) { this.news!.s = q.s; return; } } // the same road after all
       const n = at ? await this.plan(at) : null; if (n) await this.lay(n); if (this.gone) return;
       await new Promise<void>((r) => this.cut(() => {
-        const was = this.roads(); if (n) { this.adopt(n); this.s = this.news!.s = n.s; if (w.how === 'stand') this.halt(n.s); } else { this.main = null; this.opps = []; for (const q of was) q.dispose(); this.x = x; this.z = z; this.th = h; this.blocks.streets(this.atlas.net.ways, new Map()); }
+        const was = this.roads(); if (n) { this.adopt(n); this.s = this.news!.s = w.how === 'stand' ? n.main.foot(n.s) : n.s; if (w.how === 'stand') this.halt(this.s); } else { this.main = null; this.opps = []; for (const q of was) q.dispose(); this.x = x; this.z = z; this.th = h; this.blocks.streets(this.atlas.net.ways, new Map()); }
         this.blocks.again(); this.rings.touch(); this.seat(this.s, this.side(w.how)); r();
       }));
     } catch { this.news = null; /* the line broke: the next word of his phone tries again */ } finally { this.laying = false; }
@@ -158,7 +160,7 @@ export class Place {
     const h = this.th, car = w.how === 'car', far = HEIGHTS.slice(1).map(([z, r]) => this.relief.need(z, 0, 0, r)); void Promise.allSettled(far).then(() => { this.dirty = true; });
     const pics = this.cover.need(0, 0); await Promise.all([this.atlas.need(0, 0, SHEETS), this.relief.need(HEIGHTS[0][0], 0, 0, HEIGHTS[0][1]), far[0]]);
     const at = await this.way(0, 0, -Math.sin(h), Math.cos(h), car); if (this.under && this.main === null && at) { this.x = at.at.x; this.z = at.at.z; await Promise.all([this.relief.need(HEIGHTS[0][0], this.x, this.z, HEIGHTS[0][1]), this.relief.need(HEIGHTS[1][0], this.x, this.z, HEIGHTS[1][1]), this.cover.need(this.x, this.z)]); }
-    if (at) { const n = await this.plan(at); this.adopt(n); this.s = n.s; if (w.how === 'stand') this.halt(n.s); }
+    if (at) { const n = await this.plan(at); this.adopt(n); this.s = w.how === 'stand' ? n.main.foot(n.s) : n.s; if (w.how === 'stand') this.halt(this.s); }
     this.news = { at: w.at, x: 0, z: 0, s: this.s, how: w.how }; this.seat(this.s, this.side(w.how)); this.seen = this.relief.version;
     await this.rings.move(this.x, this.z); if (this.main) await this.lay({ main: this.main, opps: this.opps, s: this.s });
     await pics; while (this.cover.draw()) await task();

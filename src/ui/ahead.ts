@@ -3,6 +3,7 @@ import { nearest } from '../core/roads.ts';
 import { LAST, R } from '../core/route.ts';
 import { START } from '../core/config.ts';
 import { hasPos, live, numbers } from '../live.ts';
+import { stopShares } from './strip.ts';
 
 // name, lat, lon, weight: bigger towns are worth showing from further away
 const TOWNS: [string, number, number, number][] = [
@@ -28,6 +29,10 @@ function towns(): { name: string; w: number; fin: number }[] {
   return list;
 }
 
+/** After the finish: the last stops and Kyiv, now behind him. */
+export function behind(): { name: string; km: number }[] {
+  const n = numbers(), sh = stopShares(); return [LAST - 1, LAST - 2, 0].map((i) => ({ name: R[i].name, km: (1 - sh[i]) * (n.done + n.rem) }));
+}
 /** Before the start, or when nobody knows where he is, distances are counted from Kyiv. */
 export const fromKyiv = (): boolean => !hasPos() && (Date.now() < START || (live.conn !== 'wait' && live.trkReady));
 /** Rows of the sign: one or two towns, the next checkpoint, Nordkapp. */

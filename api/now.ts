@@ -1,14 +1,23 @@
-// GET /api/now: where he is, what is around him and what his stream shows. The page asks for this first, before its own scripts have come.
-import { waitUntil } from '@vercel/functions';
+// GET /api/now: where he is, what is around him and what the chat says about it. The page asks for this first, before its own scripts have come.
+import { getCache, waitUntil } from '@vercel/functions';
+import { due, hearMore, heardOf, memory } from '../server/chat.ts';
 import { json } from '../server/http.ts';
-import { canLook, lookNow, looks } from '../server/look.ts';
-import { answer, aroundAt, tileUrl } from '../server/now.ts';
+import { answer, placeOf, spotsHere, stands, tileUrl, type Store } from '../server/now.ts';
 import { phone, recent, seed } from '../server/recording.ts';
+import { journey } from '../src/core/track.ts';
 
+const KEY = 'yura-places', store: Store = {
+  async get() { return (await getCache().get(KEY)) as Awaited<ReturnType<Store['get']>>; },
+  async set(k) { await getCache().set(KEY, k, { ttl: 86400, name: 'places around him' }); },
+};
+const before = journey(seed).at;
 export async function GET(): Promise<Response> {
-  const seen = await looks();
-  const data = await answer({ phone, async last() { const t = await recent(); return t[t.length - 1] ?? seed[seed.length - 1]; }, tiles: tileUrl, around: aroundAt, looks: seen.looks, eyes: canLook() });
-  const look = seen.due && !data.hidden;
-  if (look) waitUntil(lookNow()); // the answer does not wait; the next one has it
-  return json(data, look ? 20 : 60, 600);
+  const mem = await memory();
+  const d = await answer({
+    phone, async last() { const t = await recent(); return t[t.length - 1] ?? seed[seed.length - 1]; }, tiles: tileUrl,
+    place: placeOf, spots: (tiles, lat, lon) => spotsHere(store, tiles, lat, lon), async heard(lat, lon) { return heardOf(mem, lat, lon); }, async goal() { return before ?? journey(await recent()).at; },
+  });
+  const ask = !d.hidden && stands(d, d.since, Date.now()) && due(mem, d.lat, d.lon);
+  if (ask) waitUntil(hearMore(d.lat, d.lon)); // the answer does not wait; the next one has it
+  return json(d, ask ? 45 : 60, 600);
 }

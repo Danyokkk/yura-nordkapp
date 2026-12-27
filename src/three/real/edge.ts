@@ -16,7 +16,7 @@ export class Edge {
   /** heads of the lamps on the map, the nearest first */
   heads: Vector3[] = [];
   private p: Place; private land: Land; private poles: InstancedMesh | null = null; private rails: InstancedMesh | null = null; private posts: Group[] = []; private sign: Group | null = null;
-  private at = NaN; private how: How = 'stand'; private dark = false; private signAt = NaN; private long = 4; private across = false;
+  private at = NaN; private stands = false; private how: How = 'stand'; private dark = false; private signAt = NaN; private long = 4; private across = false;
   private m = new Matrix4(); private q = new Quaternion(); private t = new Quaternion(); private v = new Vector3();
   constructor(p: Place, land: Land) { this.p = p; this.land = land; }
   private make(): boolean {
@@ -41,7 +41,7 @@ export class Edge {
   }
   /** Sets everything up again when he has moved on a little. */
   move(): void {
-    if (!this.make()) return; const { main, s } = this.p, poles = this.poles!, rails = this.rails!;
+    if (!this.make()) return; const { main, s } = this.p, poles = this.poles!, rails = this.rails!; if (this.sign) this.sign.visible = this.stands && this.land.told;
     const S = main ? s + main.base : 0; if (Math.abs(S - this.at) < (this.how === 'car' ? 14 : 4)) return; this.at = S; this.heads.length = 0;
     let n = 0, k = 0, l = 0;
     if (main) for (const r of this.p.roads()) {
@@ -66,8 +66,8 @@ export class Edge {
     // the blue sign: beyond him when he waits; otherwise one comes along from time to time
     if (this.sign) {
       const step = this.how === 'car' ? 1700 : 260; if (this.how === 'stand') this.signAt = S + 9.5; else if (!(this.signAt > S - 70)) this.signAt = Number.isNaN(this.signAt) ? S + step * 0.3 : S + step;
-      const q = main ? this.signAt - main.base : -1; this.sign.visible = !!main && q > 4 && q < (main.c.n - 4) * STEP && !main.deck[Math.round(q / STEP)];
-      if (main && this.sign.visible) this.spot(main, q, -(main.at(q).half + (this.how === 'stand' ? 4.8 : 3.4)), 0.15).decompose(this.sign.position, this.sign.quaternion, this.sign.scale);
+      const q = main ? this.signAt - main.base : -1; this.stands = !!main && q > 4 && q < (main.c.n - 4) * STEP && !main.deck[Math.round(q / STEP)]; this.sign.visible = this.stands && this.land.told;
+      if (main && this.stands) this.spot(main, q, -(main.at(q).half + (this.how === 'stand' ? 4.8 : 3.4)), 0.15).decompose(this.sign.position, this.sign.quaternion, this.sign.scale);
     }
   }
   /** streets have lamps where people live */

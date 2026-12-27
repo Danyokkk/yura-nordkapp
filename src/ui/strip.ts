@@ -4,8 +4,8 @@ import { nearest } from '../core/roads.ts';
 import { trackAt, trackCum, type At, type TrackPt } from '../core/track.ts';
 import { PLAY_MS } from '../core/config.ts';
 import { fmtDateLong, fmtTime, km } from '../core/format.ts';
-import { live, numbers, setFollow } from '../live.ts';
-import { $, calm, h, put } from './dom.ts';
+import { live, numbers, setFollow, trip } from '../live.ts';
+import { $, calm, h, onEscape, put } from './dom.ts';
 import { icon } from './icons.ts';
 
 /** share of the way (0..1) of every stop, by road when roads are known */
@@ -15,14 +15,14 @@ export function stopShares(): number[] {
   const key = `${!!p.road}|${cpIdx(live.st.done)}|${Math.round(T / 20)}`;
   if (key === shareKey) return shares;
   shareKey = key;
-  const cum = p.doneRoad && p.roadRem != null ? trackCum(p.doneRoad) : null;
+  const road = p.doneRoad && p.roadRem != null ? p.doneRoad.filter((v) => !v[3]) : null, cum = road && trackCum(road); // measured like the way he has done
   let prev = 0;
   shares = R.map((r, i) => {
     let s: number;
     if (!i) s = 0;
     else if (i === LAST) s = 1;
     else if (cum && p.cpFin[i] != null) s = 1 - p.cpFin[i]! / T;
-    else if (cum) { const c = nearest(p.doneRoad!, ...r.via); s = c.i > 0 ? (cum[c.i - 1] + c.t * (cum[c.i] - cum[c.i - 1])) / T : prev; }
+    else if (cum) { const c = nearest(road!, ...r.via); s = c.i > 0 ? (cum[c.i - 1] + c.t * (cum[c.i] - cum[c.i - 1])) / T : prev; }
     else s = R.slice(0, i + 1).reduce((a, x) => a + x.km, 0) / T;
     return (prev = Math.max(prev, Math.min(1, s)));
   });
@@ -74,8 +74,8 @@ export function initStrip(hk: ReplayHooks): void {
     const d = e.key === 'ArrowRight' ? 0.01 : e.key === 'ArrowLeft' ? -0.01 : 0;
     if (d) { e.preventDefault(); if (!rep.on) startReplay(false); setPlaying(false); seek(Math.max(0, Math.min(1, rep.f + d))); }
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); play.click(); }
-    if (e.key === 'Escape' && rep.on) stopReplay();
   });
+  onEscape(4, () => rep.on && (stopReplay(), true));
   label();
   updateStrip();
 }
@@ -84,6 +84,13 @@ const label = () => {
   play.setAttribute('aria-label', rep.on ? (rep.playing ? 'Пауза' : 'Далі') : 'Відтворити запис подорожі'); play.title = play.getAttribute('aria-label')!;
 };
 
+/** In the preview of the road ahead his face goes on from where he is to the end; f: share of that way, null when it is over */
+export function goOn(f: number | null): void { fore = f; const at = numbers().share / 100, x = at + (1 - at) * (f ?? 0); me.style.left = x * 100 + '%'; room(x); }
+let fore: number | null = null;
+/** where the names stand, pixels along the road; up: this one has no room on the lower floor */
+let names: { el: HTMLElement; c: number; l: number; r: number; up: boolean }[] = [], wide = 0;
+/** The name of the stop where his face is goes one floor up, and the little post under it is not drawn across his face. x: share of the road */
+function room(x: number): void { const q = x * wide; for (const n of names) { n.el.toggleAttribute('data-up', n.up || (q > n.l - 32 && q < n.r + 32)); n.el.toggleAttribute('data-me', Math.abs(q - n.c) < 32); } }
 export function updateStrip(): void {
   const n = numbers(), sh = stopShares(), at = n.share / 100, nx = n.cp ? sh[n.cp.i] : 1;
   pins.forEach((el) => {
@@ -92,16 +99,16 @@ export function updateStrip(): void {
     el.dataset.state = i === 0 || (n.cp ? i < n.cp.i : n.ready) ? 'done' : n.cp?.i === i ? 'next' : 'ahead';
   });
   // names that would touch go one floor up
-  const wide = inner.clientWidth;
+  wide = inner.clientWidth; names = [];
   let edge = -99, up = false;
   if (wide) for (const el of pins) {
     const w = (el.firstElementChild as HTMLElement).offsetWidth, c = sh[+el.dataset.i!] * wide, l = el.dataset.edge === 'l' ? c : el.dataset.edge === 'r' ? c - w : c - w / 2;
-    up = !up && l < edge + 12; el.toggleAttribute('data-up', up);
+    up = !up && l < edge + 12; names.push({ el, c, l, r: l + w, up });
     if (!up) edge = l + w;
   }
   ld.style.width = at * 100 + '%'; ln.style.left = at * 100 + '%'; ln.style.width = Math.max(0, nx - at) * 100 + '%';
   lg.style.width = rep.on ? rep.f * at * 100 + '%' : '0';
-  me.style.left = (rep.on ? rep.f * at : at) * 100 + '%';
+  const x = rep.on ? rep.f * at : at + (1 - at) * (fore ?? 0); me.style.left = x * 100 + '%'; room(x);
   play.disabled = live.trk.length < 2;
   inner.setAttribute('aria-valuenow', '' + Math.round(n.share));
   inner.setAttribute('aria-valuetext', `Пройдено ${km(n.done)} км, ${Math.round(n.share)} %. Чекпоінтів ${n.cp ? n.cp.num - 1 : CP_COUNT} з ${CP_COUNT}`);
@@ -121,7 +128,7 @@ function tick(t: number): void {
 }
 export function startReplay(run = true): void {
   if (live.trk.length < 2) return;
-  rep.on = true; rep.trk = live.trk.slice(); rep.cum = trackCum(rep.trk); rep.f = 0; rep.follow = live.st.follow;
+  rep.on = true; rep.trk = trip().slice(); rep.cum = trackCum(rep.trk); rep.f = 0; rep.follow = live.st.follow;
   setFollow(false);
   box.dataset.replay = ''; me.dataset.replay = ''; shut.hidden = false; read.hidden = false;
   hooks!.start(rep.trk, rep.cum);
@@ -139,7 +146,7 @@ export function stopReplay(): void {
 function seek(f: number): void {
   rep.f = f;
   const a = trackAt(rep.trk, rep.cum, f), share = numbers().share / 100;
-  lg.style.width = f * share * 100 + '%'; me.style.left = f * share * 100 + '%';
+  lg.style.width = f * share * 100 + '%'; me.style.left = f * share * 100 + '%'; room(f * share);
   read.style.left = `clamp(90px, ${f * share * 100}%, calc(100% - 90px))`;
   const when = a.t == null ? 'без запису GPS' : `${fmtDateLong(a.t * 1e3)}, ${fmtTime(a.t * 1e3)}`;
   put(read.firstElementChild!, `${km(f * rep.cum[rep.cum.length - 1])} км`); put(read.lastElementChild!, when);

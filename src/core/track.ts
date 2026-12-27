@@ -1,4 +1,4 @@
-import { NAME, TRACK_STEP } from './config.ts';
+import { GLOBE, NAME, TRACK_STEP } from './config.ts';
 import { dist } from './route.ts';
 
 /** [lat, lon, unix seconds] is a GPS point. A fourth element 1 marks a point rebuilt from roads: its time is only for ordering. */
@@ -38,6 +38,14 @@ export function merge(a: TrackPt[], b: TrackPt[]): TrackPt[] {
     if (record(out, p[0], p[1], p[2] * 1e3) && p[3]) out[out.length - 1][3] = 1;
   }
   return out;
+}
+
+/** The journey itself: the recording up to the globe of Nordkapp and his time around it. What comes after that is his way home. at: when he got there, unix ms; null as long as he has not. */
+export function journey(trk: TrackPt[]): { trk: TrackPt[]; at: number | null } {
+  const here = (p: TrackPt | undefined): boolean => !!p && Math.abs(p[0] - GLOBE[0]) < 0.02 && dist(p[0], p[1], ...GLOBE) < 1.2, i = trk.findIndex(here);
+  if (i < 0) return { trk, at: null };
+  let k = i + 1; while (here(trk[k])) k++;
+  return { trk: k < trk.length ? trk.slice(0, k) : trk, at: trk[i][2] * 1e3 };
 }
 
 type AnyPt = ArrayLike<number | null>;

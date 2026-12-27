@@ -260,7 +260,9 @@ export class Land {
   root = new Group();
   tiles = new Group();
   gm = groundMat();
-  sign: Mesh | null = null;
+  sign: Mesh | null = null; private plates: Group | null = null;
+  /** there is something to tell on the blue road sign; without distances ahead no sign stands there */
+  told = true; tell(v = this.told): void { this.told = v; if (this.plates) this.plates.visible = v && !flat; }
   /** lamp heads in tile coordinates */
   lamps: Vector3[] = [];
   lampGlass: MeshStandardMaterial | null = null;
@@ -281,7 +283,7 @@ export class Land {
   move(T: number, cx: number): void { const z = mod(T); this.root.position.set(cx - roadX(z), -roadY(z), -z); for (const p of this.parts) p.m.visible = !flat && p.m.count > 0 && Math.abs(p.z - z) < p.far; }
   /** What grows here: thinner towards the north; and the plateau at the end of the way. */
   place(goal: boolean, spruce: number, birch: number): void {
-    flat = goal; this.gm.u.uFlat.value = goal ? 1 : 0; this.cape.visible = goal; for (const o of this.posts) o.visible = !goal;
+    flat = goal; this.gm.u.uFlat.value = goal ? 1 : 0; this.cape.visible = goal; for (const o of this.posts) o.visible = !goal; this.tell();
     for (const p of this.parts) if (p.tree) p.m.count = Math.round(p.all * (p.tree === 'birch' ? birch : spruce));
     this.grown = [spruce, birch]; this.thin();
   }
@@ -349,17 +351,28 @@ export class Land {
     if (post && face) {
       const z = SPOT + 9.5, x = roadX(z) - 8.4, g = new Group();
       for (const k of [-1, 0, 1]) { const s = post.clone(), f = face.clone(); s.castShadow = true; f.material = (face.material as Material); const o = new Group(); o.add(s, f); o.position.set(x, ground(x, z) - 0.15, z + k * L); o.rotation.y = Math.PI - 0.2; g.add(o); this.sign = f; }
-      this.root.add(g); this.posts.push(g);
+      this.root.add(g); this.plates = g; this.tell();
     }
     this.lamp(); this.tufts(at);
     // the end of the way: the steel globe a few steps behind him and a railing along the cliff
     const globe = by.get('nordkapp_globe');
-    if (globe) { const m = globe.clone(); m.castShadow = m.receiveShadow = true; m.position.set(-2.9, PLATEAU - 0.02, 13.5); m.rotation.y = 0.35; this.cape.add(m); }
+    if (globe) { const m = globe.clone(); m.castShadow = m.receiveShadow = true; m.position.set(-2.9, PLATEAU - 0.02, 13.5); m.rotation.y = 0.35; this.cape.add(m); m.traverse((o) => { if (o instanceof Mesh) o.material = this.flood(o.material as MeshStandardMaterial); }); }
     const iron = new MeshStandardMaterial({ color: new Color('#59626c'), roughness: 0.6, metalness: 0.5 }), n = 26;
     const a = new InstancedMesh(new BoxGeometry(0.07, 1.15, 0.07), iron, n), b = new InstancedMesh(new BoxGeometry(2.42, 0.05, 0.05), iron, n * 2);
     for (let i = 0; i < n; i++) { const x = (i - n / 2) * 2.4, z = EDGE - 4.2 + 1.2 * Math.sin(x * 0.09 + 1); a.setMatrixAt(i, at(x, PLATEAU + 0.55, z, 0)); for (const k of [0, 1]) b.setMatrixAt(i * 2 + k, at(x + 1.2, PLATEAU + 0.6 + k * 0.48, z + 0.05, -0.1 * Math.cos((x + 1.2) * 0.09 + 1))); }
     a.castShadow = b.castShadow = !lite; this.cape.add(a, b); this.cape.visible = false;
   }
+  /** At night floodlights in the snow make the steel of the globe glow; the thin bars would take too little light from a real lamp of the scene. */
+  private flood(from: MeshStandardMaterial): MeshStandardMaterial {
+    const m = (this.beacon = from.clone()); m.emissive.set('#ffd7a0'); m.emissiveIntensity = 0; m.customProgramCacheKey = () => 'flood';
+    m.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAtO, vNoO;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAtO = position; vNoO = normal;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vAtO, vNoO;').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= smoothstep(1.68, 1.82, vAtO.y) * mix(1.25, .6, clamp(vAtO.y / 6., 0., 1.)) * (.34 + .66 * max(0., dot(normalize(vNoO), normalize(vec3(vAtO.x, -vAtO.y * .5, vAtO.z)))));');
+    };
+    return m;
+  }
+  /** the steel of the globe: its glow follows the darkness */
+  beacon: MeshStandardMaterial | null = null;
   /** Dry grass along the road. It stands out of thin snow and drowns in deep snow. */
   private tufts(at: (x: number, y: number, z: number, ry: number, s?: number) => Matrix4): void {
     const r = rng(23), cards = lite ? 2 : 3, p: number[] = [], u: number[] = [], nn: number[] = [], ix: number[] = [], S = 0.8;

@@ -20,7 +20,8 @@ export const MIN_DAYS = 0.2; // first hours: average pace uses at least 0.2 day
 export const REROUTE_KM = 0.5; // further from the planned road: rebuild it
 export const REROUTE_MS = 60e3; // but not more often than this
 export const ROAD_STEP = 0.15; // km between stored road vertices
-export const ROAD_WINDOW = 2000; // how many nearest road segments to check
+export const ROAD_BEND = 0.003; // km: where a road bends, more of them are kept, so that the line stays on the road
+export const ROAD_WINDOW = 6000; // how many nearest road segments to check
 export const ROAD_JUMP = 5; // km: jumped further than this, request the whole route again
 
 export const TEMP_KM = 2;
@@ -35,3 +36,5 @@ export const TILES = 'https://tiles.openfreemap.org/planet'; // names the curren
 export const WEATHER = 'https://api.open-meteo.com/v1/forecast';
 export const UPTIME = `https://decapi.me/twitch/uptime/${TWITCH}`;
 export const VIEWERS = `https://decapi.me/twitch/viewercount/${TWITCH}`;
+/** the steel globe on the cliff of Nordkapp, the end of the way: OpenStreetMap, node 420351312 */
+export const GLOBE: [number, number] = [71.1710095, 25.7830713];

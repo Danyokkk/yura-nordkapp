@@ -3,13 +3,13 @@ import { AnimationMixer, BufferAttribute, CanvasTexture, Group, LoopOnce, LoopRe
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Ahead } from '../ui/ahead.ts';
 import { hitches } from '../core/doing.ts';
-import type { Cond } from './cond.ts';
+import type { Cond, Kind } from './cond.ts';
 import { best, lite, meshes, model, plateUv } from './gl.ts';
 import { drawSign } from './marker.ts';
 
-export type Pose = 'idle' | 'walk' | 'hitch' | 'phone' | 'wave' | 'cold' | 'cheer' | 'sit' | 'eat' | 'rest';
+export type Pose = 'idle' | 'walk' | 'hitch' | 'phone' | 'wave' | 'cold' | 'cheer' | 'sit' | 'eat' | 'rest' | 'type';
 /** poses at the table */
-export const SEATED: ReadonlySet<Pose> = new Set<Pose>(['eat', 'rest']);
+export const SEATED: ReadonlySet<Pose> = new Set<Pose>(['eat', 'rest', 'type']);
 const UP = new Vector3(0, 1, 0), SIDE = new Vector3(1, 0, 0);
 /** a turn of the head: to the left and up, in the axes of the body */
 const turn = (yaw: number, up: number) => new Quaternion().setFromAxisAngle(UP, yaw).multiply(new Quaternion().setFromAxisAngle(SIDE, -up));
@@ -18,13 +18,13 @@ export function poseOf(c: Cond): Pose {
   if (c.goal) return 'idle';
   if (c.doing === 'car') return 'sit';
   if (c.doing === 'walk') return 'walk';
-  if (c.doing === 'rest') return c.act === 'eating' ? 'eat' : 'rest';
+  if (c.doing === 'rest') return c.act === 'eating' ? 'eat' : c.act === 'laptop' ? 'type' : 'rest';
   return hitches(c, c.still) ? 'hitch' : c.temp <= -10 ? 'cold' : Math.floor(c.t / 24e4) % 2 ? 'phone' : 'idle';
 }
 
 const ease = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** seconds of a clip during which his head follows the food and must not turn to the visitor */
-const BUSY: Partial<Record<Pose, [number, number][]>> = { eat: [[0, 9.2], [10.8, 24]], rest: [[0, 11.6], [15.2, 18]] };
+const BUSY: Partial<Record<Pose, [number, number][]>> = { eat: [[0, 9.2], [10.8, 24]], rest: [[0, 11.6], [15.2, 18]], type: [[0, 18.2], [21, 24]] };
 /** how far the mouth is open: two bites and the chewing after them; 1 is a normal chew */
 const jaw = (p: Pose, t: number): number => {
   if (p !== 'eat') return 0;
@@ -65,6 +65,8 @@ export class Yura3D {
   table: Group | null = null; pump: Mesh | null = null; bag: Group | null = null;
   private body: Object3D | null = null; private kit: Promise<void> | null = null; private bare: Mesh[] = []; private food: Object3D | null = null; private drink: Object3D | null = null;
   private outfit: { m: Mesh; all: number; bare: number } | null = null;
+  /** his laptop, the hands that type on it, and what makes room for it */
+  private mac: Group | null = null; private desk: Promise<void> | null = null; private keys: Mesh[] = []; private tray: Object3D | null = null;
   /** where hands and backpack are while he stands with his arms down */
   private rest = new Map<string, Matrix4>();
   private chew: { m: Mesh; i: number }[] = []; private hi = 0; private hiAt = 0; private talks = 0; talking = false;
@@ -119,7 +121,9 @@ export class Yura3D {
     get('Bun').position.add(new Vector3(0.165, 0.7465, -0.735)); // on its napkin
     for (const n of ['Table', 'Chair', 'Tray', 'Small', 'Bun']) t.add(get(n));
     for (const n of ['r', 'l']) { const m = get(n === 'r' ? 'HandR' : 'HandL'), b = o.getObjectByName('hand_' + n), r = this.rest.get('hand_' + n); if (!m || !b || !r) continue; b.add(m); m.applyMatrix4(r.clone().invert()); m.name = n === 'r' ? 'HandR' : 'HandL'; this.bare.push(m); }
-    this.food = get('Food'); this.drink = get('Cup'); o.add(this.food, this.drink);
+    this.food = get('Food'); this.drink = get('Cup'); this.tray = t.getObjectByName('Tray') ?? null; o.add(this.food, this.drink);
+    // while he types the cup stands beside the laptop: movements that do not touch it leave it there
+    { const q = g.animations.find((c) => c.name === 'rest')?.tracks.find((x) => x.name === 'Cup.quaternion')?.values; if (q) this.drink.quaternion.set(q[0], q[1], q[2], q[3]); this.drink.position.set(-0.27, 0.804, 0.6); }
     this.pump = get('Pump'); this.pump.removeFromParent();
     // the backpack stands on the floor with the cardboard leaning on it
     const pack = this.pack as Mesh | null, own = this.rest.get('pack');
@@ -130,6 +134,30 @@ export class Yura3D {
     if (this.lamp) this.light(this.lamp);
     if (SEATED.has(this.want)) { this.now = null; this.pose(this.want, true); } else this.dress(this.now ?? 'idle');
   }
+  /** His laptop comes only when he works on it. */
+  open(): Promise<void> {
+    return (this.desk ??= Promise.all([this.sitDown(), model(lite ? 'laptop-lite' : 'laptop')]).then(([, g]) => {
+      const k = g.scene, o = this.body!, skin = this.bare[0]?.material, mac = (this.mac = new Group()), get = (n: string) => k.getObjectByName(n) as Mesh;
+      k.updateMatrixWorld(true); meshes(k, (m) => { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.layers.mask = this.table!.layers.mask; });
+      { const s = get('Screen').material as MeshStandardMaterial; s.envMapIntensity = 0.3; s.emissiveIntensity = 1.5; (get('MacBook').material as MeshStandardMaterial).envMapIntensity = 0.55; } mac.add(get('MacBook'), get('Screen')); o.add(mac);
+      for (const n of ['r', 'l']) { const m = get(n === 'r' ? 'TypeR' : 'TypeL'), b = o.getObjectByName('hand_' + n), r = this.rest.get('hand_' + n); if (!m || !b || !r) continue; b.add(m); m.applyMatrix4(r.clone().invert()); if (skin) m.material = skin; this.keys.push(m); }
+      for (const c of g.animations) this.acts.set(c.name, this.mixer!.clipAction(c));
+      if (this.lamp) this.light(this.lamp);
+      if (this.want === 'type' && !this.once) { const first = !this.now || !SEATED.has(this.now); this.pose('type', first); } this.dress(this.now ?? 'idle');
+    }).catch((e) => { this.desk = null; throw e; }));
+  }
+  /** the room he is in: a burger place puts its food on the table; at the door of a restroom only his things wait */
+  private where: Kind = 'station'; private meal: Promise<void> | null = null; private fast: Object3D | null = null;
+  place(k: Kind): Promise<void> {
+    if (k !== this.where) { this.where = k; this.dress(this.now ?? 'idle'); }
+    return k !== 'burger' ? Promise.resolve() : (this.meal ??= Promise.all([this.sitDown(), model(lite ? 'fast-lite' : 'fast')]).then(([, g]) => {
+      const k = g.scene, wrap = k.getObjectByName('Wrap')!, food = this.food!; meshes(k, (m) => { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.layers.mask = this.table!.layers.mask; });
+      this.fast = k.getObjectByName('Fast')!; this.table!.add(this.fast); this.hot = [...food.children]; food.add(wrap); this.wrap = wrap;
+      if (this.lamp) this.light(this.lamp); this.dress(this.now ?? 'idle');
+    }).catch((e) => { this.meal = null; throw e; }));
+  }
+  /** a hot dog at the filling station, a wrap in the burger place */
+  private hot: Object3D[] = []; private wrap: Object3D | null = null;
   /** What he wears and holds in this pose. */
   private dress(p: Pose): void {
     const sits = SEATED.has(p) && !!this.table;
@@ -137,7 +165,10 @@ export class Yura3D {
     if (this.card) this.card.visible = p === 'hitch';
     if (this.pack) this.pack.visible = p !== 'sit' && !sits; // in the car it lies in the boot, at the table it stands on the floor
     if (this.outfit) this.outfit.m.geometry.setDrawRange(0, sits ? this.outfit.bare : this.outfit.all);
-    for (const m of this.bare) m.visible = sits;
+    const types = p === 'type' && !!this.mac; for (const m of this.bare) m.visible = sits && !types; for (const m of this.keys) m.visible = types; if (this.mac) this.mac.visible = types;
+    const away = sits && this.where === 'wc', meal = this.where === 'burger' && !!this.fast; if (this.body) this.body.visible = !away;
+    if (this.table) for (const o of this.table.children) if (o !== this.bag) o.visible = !away && (o === this.tray ? !types && (this.where !== 'hotel' || p === 'eat') : o === this.fast ? meal : o.name === 'Bun' || o.name === 'Small' ? !meal : true);
+    for (const o of this.hot) o.visible = !meal; if (this.wrap) this.wrap.visible = meal;
     if (this.table) this.table.visible = sits; if (this.food) this.food.visible = p === 'eat' && sits; if (this.drink) this.drink.visible = sits;
   }
   /** Light of a room for him and his table; null: the light of the sky. */
@@ -149,11 +180,11 @@ export class Yura3D {
   has(p: Pose): boolean { return this.acts.has(p); }
   /** the pose he keeps until something else happens; at once: he got into a car or out of it, there is nothing to blend */
   pose(p: Pose, once = false): void {
-    this.want = p; p = this.can(p);
+    this.want = p; if (p === 'type' && !this.mac && this.table) this.open().catch(() => {}); p = this.can(p);
     if (once && this.mixer && this.now !== p) { this.mixer.stopAllAction(); this.once = 0; this.now = null; this.go(p, 0); } else if (!this.once && this.now !== p) this.go(p, 0.45);
   }
   /** without the files of the table he stands */
-  private can(p: Pose): Pose { return this.acts.has(p) ? p : 'idle'; }
+  private can(p: Pose): Pose { return this.acts.has(p) ? p : p === 'type' && this.acts.has('rest') ? 'rest' : 'idle'; }
   /** a gesture, after which the usual pose returns */
   gesture(p: Pose): void { if (this.seated) { this.hello(); return; } if (!this.acts.has(p) || this.once) return; this.once = 1; this.go(p, 0.25, true); }
   /** a moment inside a gesture, for a photo */
@@ -194,7 +225,7 @@ export class Yura3D {
     for (const x of this.blink) x.m.morphTargetInfluences![x.i] = b;
     // at the table: chewing, and a look at the visitor when the food leaves him time for it
     const sits = this.seated, at = sits ? this.acts.get(this.now!)!.time : 0, busy = sits && BUSY[this.now!]!.some(([a, b]) => at >= a && at < b), eats = sits ? jaw(this.now!, at) : 0;
-    const hails = this.hi > 0 && sits && !(this.now === 'eat' ? (at > 0.4 && at < 2.6) || (at > 7 && at < 9) || (at > 13.2 && at < 17) : at > 6.2 && at < 10.4); if (hails) { this.hi -= dt; this.hiAt += dt; } else if (!sits) this.hi = 0;
+    const hails = this.hi > 0 && sits && this.now === 'type' || this.hi > 0 && sits && !(this.now === 'eat' ? (at > 0.4 && at < 2.6) || (at > 7 && at < 9) || (at > 13.2 && at < 17) : at > 6.2 && at < 10.4); if (hails) { this.hi -= dt; this.hiAt += dt; } else if (!sits) this.hi = 0;
     if (sits && this.talking && !eats) { this.talks += dt; const s = this.talks; this.jawTo = Math.max(0, Math.sin(s * 11) * 0.5 + Math.sin(s * 17.3) * 0.5) * (Math.sin(s * 0.9) + Math.sin(s * 0.37 + 1) > -0.2 ? 0.8 : 0); } else this.jawTo = eats;
     this.jaw += (this.jawTo - this.jaw) * Math.min(1, dt * 18); for (const x of this.chew) x.m.morphTargetInfluences![x.i] = this.jaw;
     const glad = this.now === 'cheer' ? 1 : this.now === 'wave' ? 0.85 : hails ? 0.9 : this.party ? 0.6 : once ? 0.4 : 0; this.joy += (glad - this.joy) * (once ? 1 : Math.min(1, dt * 4));

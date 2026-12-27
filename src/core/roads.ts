@@ -1,12 +1,14 @@
-import { REROUTE_KM, REROUTE_MS, ROAD_JUMP, ROAD_STEP, ROAD_WINDOW } from './config.ts';
+import { REROUTE_KM, REROUTE_MS, ROAD_BEND, ROAD_JUMP, ROAD_STEP, ROAD_WINDOW } from './config.ts';
 import { LAST, R, cpIdx, dist, lineTo, nextIdx, type State } from './route.ts';
 
-/** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route */
-export type RoadPt = [number, number, number];
+/** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route. 1: a bend that is kept only for the shape of the line, kilometres are not counted along it */
+export type RoadPt = [number, number, number, ...number[]];
 
-/** Google polyline (precision 5), thinned to `step` km. Km are summed over all vertices before thinning. */
-export function decode(str: string, step = ROAD_STEP): RoadPt[] {
-  const out: RoadPt[] = [];
+/** Google polyline (precision 5), thinned to `step` km; with `bend` also closer, wherever the line would leave the road by more than so many km. Km are summed over all vertices before thinning. */
+export function decode(str: string, step = ROAD_STEP, bend = 0): RoadPt[] {
+  const out: RoadPt[] = []; let skip: RoadPt[] = [], l: RoadPt | null = null; // l: the last one that is kept for its distance
+  /** does a skipped vertex lie beside the straight line from a to b? */
+  const off = (a: RoadPt, b: RoadPt): boolean => { const k = Math.cos((a[0] * Math.PI) / 180) * 111.32, x = (b[1] - a[1]) * k, y = (b[0] - a[0]) * 111.32, l = Math.hypot(x, y) || 1; return skip.some((p) => Math.abs((p[1] - a[1]) * k * y - (p[0] - a[0]) * 111.32 * x) / l > bend); };
   let i = 0, lat = 0, lon = 0, km = 0, prev: [number, number] | null = null;
   while (i < str.length) {
     for (const k of [0, 1]) {
@@ -15,10 +17,12 @@ export function decode(str: string, step = ROAD_STEP): RoadPt[] {
       const d = r & 1 ? ~(r >> 1) : r >> 1;
       if (k) lon += d; else lat += d;
     }
-    const p: [number, number] = [lat / 1e5, lon / 1e5], l = out[out.length - 1];
+    const p: [number, number] = [lat / 1e5, lon / 1e5];
     if (prev) km += dist(prev[0], prev[1], p[0], p[1]);
     prev = p;
-    if (!l || i >= str.length || dist(l[0], l[1], p[0], p[1]) >= step) out.push([p[0], p[1], km]);
+    const q: RoadPt = [p[0], p[1], km];
+    if (bend && skip.length && off(out[out.length - 1], q)) { const [a, o, k] = skip[skip.length - 1]; out.push([a, o, k, 1]); skip = []; }
+    if (!l || i >= str.length || dist(l[0], l[1], p[0], p[1]) >= step) { out.push((l = q)); skip = []; } else if (bend) skip.push(q);
   }
   return out;
 }
@@ -37,9 +41,17 @@ export function nearest(pts: ArrayLike<ArrayLike<number>>, lat: number, lon: num
   return best;
 }
 
+/** The way from a to b along a road: all its bends between them. Null when they do not lie on it or the way along it is a detour: then he goes straight. */
+export function along(road: ArrayLike<ArrayLike<number>>, a: readonly number[], b: readonly number[]): [number, number][] | null {
+  const s = nearest(road, a[0], a[1]), e = nearest(road, b[0], b[1]); if (s.i < 1 || e.i < 1 || s.d > 0.06 || e.d > 0.06) return null;
+  const out: [number, number][] = [[a[0], a[1]]], put = (i: number): void => { out.push([road[i][0], road[i][1]]); };
+  if (e.i > s.i) for (let i = s.i; i < e.i; i++) put(i); else for (let i = s.i - 1; i >= e.i; i--) put(i); out.push([b[0], b[1]]);
+  let len = 0; for (let i = 1; i < out.length; i++) len += dist(...out[i - 1], ...out[i]);
+  return len < dist(a[0], a[1], b[0], b[1]) * 1.5 + 0.1 ? out : null;
+}
 /** Turns an OSRM geometry into [lat, lon, km to the end]. */
 export function fromPolyline(geometry: string): RoadPt[] {
-  const g = decode(geometry), T = g[g.length - 1][2];
+  const g = decode(geometry, ROAD_STEP, ROAD_BEND), T = g[g.length - 1][2];
   g.forEach((p) => (p[2] = T - p[2]));
   return g;
 }
@@ -74,7 +86,10 @@ export class RoadPlanner {
   }
 
   /** the first answer about the roads is on its way: distances by the scheme would be replaced in a moment */
-  get waiting(): boolean { return !this.road && this.routing && Date.now() - this.lastReq < 8000; }
+  get waiting(): boolean { return !this.over && !this.road && this.routing && Date.now() - this.lastReq < 8000; }
+  private over = false;
+  /** he has arrived: all of it is behind him */
+  private adoptDone(g: RoadPt[]): void { this.doneRoad = g; this.route = g.slice(-1); this.road = true; }
 
   private adoptWhole(g: RoadPt[], n: number, pos: LL): void {
     const s = nearest(g, pos[0], pos[1]), i = Math.max(1, s.i);
@@ -90,6 +105,7 @@ export class RoadPlanner {
   /** Uses a route saved in the browser, so the lines appear at once. False when it does not fit any more. */
   restore(pts: RoadPt[], n: number, st: State): boolean {
     if (this.road || st.lat == null || n !== nextIdx(st.done) || pts.length < 3) return false;
+    if (n >= R.length) { this.adoptDone(pts); return true; }
     const pos: LL = [st.lat, st.lon!];
     if (nearest(pts, pos[0], pos[1]).d > REROUTE_KM) return false;
     this.adoptWhole(pts, n, pos);
@@ -100,7 +116,13 @@ export class RoadPlanner {
   /** draft: only draw what is known, no request */
   plan(st: State, draft = false): void {
     const n = nextIdx(st.done), pos: LL = st.lat != null ? [st.lat, st.lon!] : R[0].via;
-    if (n >= R.length) { this.roadRem = null; this.onChange(); return; } // arrived
+    this.over = n >= R.length;
+    if (this.over) {
+      this.roadRem = null; this.onChange(); if (this.road || this.routing || draft || Date.now() - this.lastReq < REROUTE_MS) return;
+      // the page was opened after the finish: the whole way is asked for once, for the line on the map
+      this.routing = true; this.lastReq = Date.now();
+      this.fetchRoute(R.map((r) => r.via), n).then((g) => this.adoptDone(g), () => {}).finally(() => { this.routing = false; this.onChange(); }); return;
+    }
     const rest = R.slice(n).map((r) => r.via);
     let on = false;
     if (this.road && this.route && this.doneRoad) {
@@ -165,7 +187,7 @@ export class RoadPlanner {
     }
     const next = c < 0 ? [] : [pos, ...route.slice(1, j + 1)];
     let done: ArrayLike<number>[];
-    if (this.doneRoad) done = [...this.doneRoad, pos];
+    if (this.doneRoad) done = fin ? [...this.doneRoad, ...route.slice(1)] : [...this.doneRoad, pos]; // after the finish the line ends there, wherever he is
     else {
       done = lineTo(st.done);
       if (st.lat != null && !fin) done[done.length - 1] = pos;

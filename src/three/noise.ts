@@ -14,7 +14,7 @@ export function fbm(x: number, y: number, px: number, py: number, oct = 4, s = 0
   for (let o = 0; o < oct; o++) { sum += a * vnoise(x, y, px, py, s + o); n += a; a *= 0.5; x *= 2; y *= 2; px *= 2; py *= 2; }
   return sum / n;
 }
-export const rng = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+export { rng } from '../core/houses.ts';
 
 let tex: DataTexture | null = null;
 /** R soft clouds, G fine grain, B ridges, A white noise. 256x256, repeats, has mipmaps so nothing flickers far away. */

@@ -1,16 +1,19 @@
 // The 3D map: globe from space, winter style lit by the real sun, terrain, the three route lines, checkpoints, temperatures.
 import { GPUInitializationError, Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, type LngLatBoundsLike, type LngLatLike, type MapMouseEvent, type PaddingOptions, type VectorTileSource } from 'maplibre-gl';
-import { TILES } from '../core/config.ts';
-import { bare, lite } from '../core/device.ts';
+import { GLOBE, TILES } from '../core/config.ts';
+import { bare, lite, small, thrifty } from '../core/device.ts';
+import { CapeLayer, sizeOf, steep, tall, win } from './cape.ts';
 import { LAST, R, dist } from '../core/route.ts';
 import type { Lines } from '../core/roads.ts';
 import type { TrackPt } from '../core/track.ts';
 import { fmtDeg } from '../core/format.ts';
 import type { TempPoint } from '../data/weather.ts';
 import { Earth } from './earth.ts';
-import { palette, type Palette } from './palette.ts';
+import { linear, palette, under, type Palette } from './palette.ts';
 import { Programs } from './programs.ts';
-import { ABOVE_EARTH, layers, sky, style, type Base } from './style.ts';
+import { canPaint } from './ground.ts';
+import { ABOVE_EARTH, LAND, LIGHTS, layers, lights, sky, style, type Base } from './style.ts';
+import type { TownLayer, TownLight } from './town.ts';
 import { workerUrl } from './worker.ts';
 import { icon } from '../ui/icons.ts';
 
@@ -36,6 +39,9 @@ const HILLS = 1.5;
 
 export interface CpInfo { i: number; state: 'done' | 'next' | 'ahead'; temp: number | null }
 
+/** a place around him; icon: the picture on its sign; his: he may be there */
+export interface SpotSign { id: string; at: [number, number]; name: string; icon: string; his: boolean }
+
 export class LiveMap {
   map: MlMap;
   earth: Earth;
@@ -45,7 +51,8 @@ export class LiveMap {
   /** the shading of the hills comes last: roads and names are more important */
   private hills = false;
   pal: Palette;
-  pads: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
+  /** gap: how far from him the globe may stand at the finish, less in a narrow window */
+  pads: PaddingOptions & { gap?: number } = { top: 0, right: 0, bottom: 0, left: 0 };
   /** the style is parsed and layers can be changed */
   loaded: Promise<void>;
   private isLoaded = false;
@@ -81,18 +88,21 @@ export class LiveMap {
         done();
       });
     });
+    // The pictures of the 3D ground die with the graphics card. The library would hand them to its next painter, and a part of the land would stay empty.
+    this.map.on('webglcontextlost', () => this.drop());
     // the map brings its own layers back after the graphics card was taken away, the planet is mine
     this.map.on('webglcontextrestored', () => {
       this.programs.watch();
       // the 3D ground keeps pictures of its tiles: it rises again when the tiles are complete, not before
-      const again = (): void => { try { if (this.map.getTerrain()) this.map.setTerrain(null); if (!this.map.getLayer('earth')) this.map.addLayer(this.earth, ABOVE_EARTH); this.repaint(); void this.still(9000).then(() => this.syncTerrain()); this.map.triggerRepaint(); } catch { this.map.once('idle', again); } };
+      const again = (): void => { try { if (this.map.getTerrain()) this.map.setTerrain(null); if (!this.map.getLayer('earth')) this.map.addLayer(this.earth, ABOVE_EARTH); if (this.town && !this.map.getLayer('houses')) this.map.addLayer(this.town, 'plan-case'); if (this.cape && !this.map.getLayer('cape')) this.map.addLayer(this.cape); this.repaint(); void this.still(9000).then(() => this.syncTerrain()); this.map.triggerRepaint(); } catch { this.map.once('idle', again); } };
       again();
     });
     this.pace(sharp());
-    this.map.on('movestart', (e) => { if ((e as { originalEvent?: unknown }).originalEvent) this.again = null; }); // the visitor took over
+    this.map.on('movestart', (e) => { if ((e as { originalEvent?: unknown }).originalEvent) { this.again = null; this.touched = true; } }); // the visitor took over
     // terrain only near the ground: from far away it is invisible and costs frames
     this.map.on('zoomend', () => this.syncTerrain());
     this.map.on('zoom', () => container.toggleAttribute('data-far', this.map.getZoom() < 4.7));
+    this.map.on('moveend', () => { const v = this.map.getCenter().lat > 61.5 && this.map.getZoom() > 8.6; if (v !== this.ice) { this.ice = v; if (this.real) this.repaint(); } });
     container.toggleAttribute('data-far', opt.zoom < 4.7);
     // street tiles are blocked in some networks: fall back to Esri streets, as the original did
     let osmErr = 0, omtErr = tiles ? 0 : 9;
@@ -135,13 +145,13 @@ export class LiveMap {
         el.type = 'button'; el.className = 'cp';
         el.innerHTML = `<span class="cp-n"></span><span class="cp-name">${r.name}</span><span class="cp-t"></span>`;
         el.addEventListener('click', (e) => { e.stopPropagation(); this.onCheckpoint(c.i, el); });
-        m = new Marker({ element: el, anchor: 'bottom', offset: [0, -7], opacityWhenCovered: '0' }).setLngLat([r.lon, r.lat]).addTo(this.map);
-        this.cps.set(c.i, m);
+        m = new Marker({ element: el, anchor: 'bottom', offset: [0, -7], opacityWhenCovered: '0', subpixelPositioning: c.i === LAST }).setLngLat(c.i === LAST ? [GLOBE[1], GLOBE[0]] : [r.lon, r.lat]).addTo(this.map);
+        this.cps.set(c.i, m); if (c.i === LAST) this.crown();
       }
       const el = m.getElement(), r = R[c.i];
       el.dataset.state = c.state;
       if (c.i === LAST) el.dataset.finish = '';
-      el.querySelector('.cp-n')!.innerHTML = c.state === 'done' ? '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.4 5 9.1 9.9 3.4"/></svg>' : '' + r.cp;
+      el.querySelector('.cp-n')!.innerHTML = c.state === 'done' ? '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.4 5 9.1 9.9 3.4"/></svg>' : c.i === LAST ? '<svg class="cp-g" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.7"/><ellipse cx="6" cy="6" rx="2.1" ry="4.7"/><path d="M1.3 6h9.4"/></svg>' : '' + r.cp;
       el.querySelector('.cp-t')!.textContent = c.temp == null ? '' : fmtDeg(c.temp);
       el.setAttribute('aria-label', `Чекпоінт ${r.cp}, ${r.name}${c.state === 'done' ? ', пройдено' : c.state === 'next' ? ', наступний' : ''}${c.temp == null ? '' : ', ' + fmtDeg(c.temp)}`);
     }
@@ -151,7 +161,7 @@ export class LiveMap {
   setCams<T extends { id: string; lat: number; lon: number }>(list: T[], open: (c: T) => void, name: (c: T) => string): void {
     if (!this.pin) this.map.on('moveend', () => this.pin!());
     this.pin = () => {
-      const b = this.map.getZoom() >= 7.2 ? this.map.getBounds() : null, keep = new Set<string>(), full: [number, number, number, number][] = []; // places on the screen that are taken: half width, half height
+      if (this.tour) return; const b = this.map.getZoom() >= 7.2 ? this.map.getBounds() : null, keep = new Set<string>(), full: [number, number, number, number][] = []; // places on the screen that are taken: half width, half height
       if (b) for (const [i, m] of this.cps) { const p = this.map.project([R[i].lon, R[i].lat]), e = m.getElement(); full.push([p.x, p.y - 7 - e.offsetHeight / 2, e.offsetWidth / 2 + 17, e.offsetHeight / 2 + 17]); }
       for (const c of b ? list : []) {
         if (!b!.contains([c.lon, c.lat])) continue; const p = this.map.project([c.lon, c.lat]); if (full.some(([x, y, w, h]) => Math.abs(p.x - x) < w && Math.abs(p.y - y) < h)) continue;
@@ -166,16 +176,65 @@ export class LiveMap {
     };
     this.pin();
   }
+  /** the flight along the road moves the map in every frame: what waits for the end of a movement waits for its end */
+  get touring(): boolean { return this.tour; }
+  set touring(v: boolean) { this.tour = v; this.again = null; if (this.real) this.repaint(); if (!v) { this.pin?.(); this.sign?.(); this.usePads(true); } }
+  private tour = false;
   private pins = new Map<string, Marker>(); private pin: (() => void) | null = null;
+
+  /** Blue service signs of the places around him, close to the ground and where there is room. The ones he may be in come first and always carry their name. */
+  setSpots(list: SpotSign[], him: [number, number], tap: () => void): void {
+    if (!this.sign) this.map.on('moveend', () => this.sign!());
+    this.sign = () => {
+      if (this.tour) return; const zoom = this.map.getZoom(), keep = new Set<string>(), full: [number, number, number, number][] = [];
+      if (zoom >= 13.4 && list.length) {
+        const h = this.map.project([him[1], him[0]]), W = innerWidth, H = innerHeight; full.push([h.x, h.y - 92, 96, 128]); // his figure, his name, the sign over it
+        for (const s of list) {
+          const p = this.map.project([s.at[1], s.at[0]]), named = s.his || zoom >= 15.2, w = named ? 26 + s.name.length * 4.6 : 20; if (p.x < 0 || p.y < 0 || p.x > W || p.y > H || full.some(([x, y, a, b]) => Math.abs(p.x - x) < a + w && Math.abs(p.y - 24 - y) < b + 20)) continue;
+          full.push([p.x, p.y - 24, w, 20]); keep.add(s.id); let m = this.spots.get(s.id);
+          if (!m) {
+            const el = document.createElement('button'); el.type = 'button'; el.className = 'spot-pin'; el.innerHTML = s.icon + '<span></span>'; el.querySelector('span')!.textContent = s.name; el.setAttribute('aria-label', `${s.name}. Звідки відомо, де Юра`); el.addEventListener('click', (e) => { e.stopPropagation(); tap(); });
+            this.spots.set(s.id, m = new Marker({ element: el, anchor: 'bottom', offset: [0, -9], opacityWhenCovered: '0' }).setLngLat([s.at[1], s.at[0]]).addTo(this.map));
+          }
+          const el = m.getElement(); el.toggleAttribute('data-his', s.his); el.toggleAttribute('data-named', named);
+        }
+      }
+      for (const [id, m] of this.spots) if (!keep.has(id)) { m.remove(); this.spots.delete(id); }
+    };
+    this.sign();
+  }
+  private spots = new Map<string, Marker>(); private sign: (() => void) | null = null;
 
   /** A plate he stands on moves under his feet, so that both can be seen. */
   stepAside(at: [number, number]): void {
-    const far = this.map.getZoom() < 4.7, p = this.map.project([at[1], at[0]]);
+    if (this.tour) { this.him = null; return; } const far = this.map.getZoom() < 4.7, p = this.map.project([at[1], at[0]]); this.him = at; this.crown();
     for (const [i, m] of this.cps) {
+      if (i === LAST && this.cape) continue;
       const q = this.map.project([R[i].lon, R[i].lat]), under = !far && Math.abs(q.x - p.x) < 95 && q.y - p.y > -60 && q.y - p.y < 70, el = m.getElement();
       if (under === el.hasAttribute('data-under')) continue;
       el.toggleAttribute('data-under', under); m.setOffset(under ? [0, 56] : [0, -7]);
     }
+    // close to the finish his own plate would cover that of Nordkapp: it goes above
+    const a = this.cape ? this.cps.get(LAST)?.getElement().getBoundingClientRect() : null, b = a?.width ? document.querySelector('.tag')?.getBoundingClientRect() : null; if (!a || !b) return; const low = a.bottom + this.lift, lift = b.width && a.right > b.left - 4 && a.left < b.right + 4 && low > b.top - 4 && low - a.height < b.bottom + 4 ? Math.round(low - b.top + 6) : 0; if (lift !== this.lift) { this.lift = lift; this.crown(); }
+  }
+
+  private him: [number, number] | null = null; private cape: CapeLayer | null = null; private above = 7; private beside = 0; private lift = 0; private plate: [string, number] = ['', 0];
+  /** The steel globe of Nordkapp stands at the end of the road. */
+  showCape(): void {
+    if (this.cape || bare) return; const c = (this.cape = new CapeLayer(lite)); c.spot = () => this.finish();
+    void this.loaded.then(() => { this.shine(); if (!this.map.getLayer('cape')) this.map.addLayer(c); this.map.on('move', () => this.crown()); this.crown(); });
+  }
+  /** Where the globe stands on the screen. When he is there it steps aside: both are drawn larger than they are and would stand in each other. */
+  private finish(): { x: number; y: number } | null {
+    const m = this.map, zoom = m.getZoom(), p = m.project([GLOBE[1], GLOBE[0]]); if (zoom < 5.5) { const q = m.unproject(p); if (Math.abs(q.lat - GLOBE[0]) > 2) return null; } // behind the planet
+    const h = this.him && zoom > 4.7 ? m.project([this.him[1], this.him[0]]) : null; if (!h) return p; const wide = 58 + tall(zoom) * 0.42, need = Math.min(wide, this.pads.gap ?? wide), dx = p.x - h.x, dy = Math.abs(p.y - h.y); if (Math.abs(dx) >= need || dy > 130) return p;
+    const k = Math.min(1, (130 - dy) / 50); return { x: p.x + ((dx < -wide * 0.4 ? -need : need) - dx) * k, y: p.y };
+  }
+  /** its plate hangs over the top of the globe */
+  private crown(): void {
+    const m = this.cps.get(LAST), c = this.cape; if (!m || !c) return; const p = this.map.project([GLOBE[1], GLOBE[0]]), q = this.finish(), up = Math.round(tall(this.map.getZoom()) * Math.cos(steep(this.map.getPitch())) * 1.02 + 12) + this.lift; let x = q ? Math.round(q.x - p.x) : 0;
+    if (win.w < 900) { const e = m.getElement(), t = e.textContent!; if (t !== this.plate[0] || !this.plate[1]) this.plate = [t, e.offsetWidth]; x -= Math.round(Math.max(0, Math.min(44, p.x + x + this.plate[1] / 2 - win.w + 66))); } // on a phone the buttons stand on the right
+    if (up === this.above && x === this.beside) return; this.above = up; this.beside = x; m.setOffset([x, -up]);
   }
 
   /** New light: only the properties that changed are touched, and they blend over a second. */
@@ -183,8 +242,9 @@ export class LiveMap {
     const p = palette(alt, cloud);
     const sunUp = alt > -2, dir = sunUp ? az : 200, high = Math.max(8, Math.min(60, alt + 12));
     this.pal = p;
+    this.sun = { alt, az: dir, high };
     const apply = () => {
-      this.repaint();
+      this.repaint(); this.shine();
       this.map.setSky(sky(p));
       this.map.setLight({ anchor: 'map', position: [1.5, dir, 90 - high], intensity: p.dark ? 0.22 : 0.4, color: p.dark ? '#BCD0F0' : '#FFFFFF' });
       if (this.map.getLayer('relief')) this.map.setPaintProperty('relief', 'hillshade-illumination-direction', dir);
@@ -193,8 +253,11 @@ export class LiveMap {
     return p;
   }
   private shown = new Map<string, string>();
-  private repaint(): void {
-    for (const l of layers(this.pal, this.base, this.hills)) {
+  /** soft: the change is a big one, over the hills it is shown in steps too */
+  private repaint(soft = false): void {
+    let some = false;
+    for (const l of layers(this.pal, this.base, { hills: this.hills && !(this.tour && this.real), ask: this.ask, real: this.real, // on the flight the pictures of the land are enough: the shaded hills would double what it loads
+      homes: this.homes, ice: this.ice, small, tour: this.tour })) {
       if (l.id === 'ghost' || !this.map.getLayer(l.id)) continue;
       for (const [group, set] of [['paint', 'setPaintProperty'], ['layout', 'setLayoutProperty']] as const) {
         for (const [k, v] of Object.entries((l as unknown as Record<string, object>)[group] ?? {})) {
@@ -204,14 +267,19 @@ export class LiveMap {
           const first = !this.shown.has(key);
           this.shown.set(key, s);
           if (first && JSON.stringify(group === 'paint' ? this.map.getPaintProperty(l.id, k as never) : this.map.getLayoutProperty(l.id, k as never)) === s) continue;
-          (this.map[set] as (a: string, b: string, c: unknown) => void)(l.id, k, v);
+          (this.map[set] as (a: string, b: string, c: unknown) => void)(l.id, k, v); some = true;
         }
       }
     }
+    // over the hills the library keeps the ground as a picture and takes it anew only when a change of colour begins: once more when it has ended
+    if (!some || !this.map.terrain) return; clearTimeout(this.fresh); const end = performance.now() + 1100, again = (): void => { this.drop(); this.map.triggerRepaint(); const left = end - performance.now(); if (left > 0) this.fresh = window.setTimeout(again, soft && !lite ? Math.min(left + 20, 130) : left + 20); }; this.fresh = window.setTimeout(again, soft && !lite ? 130 : 1120);
   }
+  private fresh = 0;
+  /** the 3D ground takes its pictures anew */
+  private drop(): void { (this.map.terrain as unknown as { tileManager?: { releaseAllRTT?(): void } } | null)?.tileManager?.releaseAllRTT?.(); }
   setBase(b: Base): void {
     this.base = b;
-    void this.loaded.then(() => { this.earth.on = b === 'winter'; this.repaint(); this.map.triggerRepaint(); });
+    void this.loaded.then(() => { this.earth.on = b === 'winter'; this.repaint(true); if (this.town) { this.town.on = b !== 'osm'; this.shine(); this.town.look(); } this.map.triggerRepaint(); });
   }
 
   /** Under the 3D scene nobody sees the map: it goes on loading, but draws only now and then and leaves the time to the scene. */
@@ -219,20 +287,37 @@ export class LiveMap {
   private resting = false; private due = false; private nap = 0;
   /** The relief appears when everything else is drawn. */
   showHills(): void { if (this.hills || bare) return; this.hills = true; void this.loaded.then(() => this.repaint()); }
+  /** Last of all the land itself: pictures of it under snow, and every house, lamp and tree when one comes close. */
+  async showReal(): Promise<void> {
+    if (bare || this.ask || !canPaint) return; this.ask = true; await this.loaded; if (!this.map.hasImage(LIGHTS)) this.map.addImage(LIGHTS, lights(), { pixelRatio: 2 });
+    this.repaint(); void this.still(7000).then(() => { this.real = true; this.repaint(true); }); // the pictures come first, then the drawn land turns into them
+    const { TownLayer } = await import('./town.ts'), t = (this.town = new TownLayer(lite, () => this.tiles ?? (this.map.getSource('omt') as unknown as { tiles?: string[] } | undefined)?.tiles?.[0] ?? null));
+    t.on = this.base !== 'osm'; t.onReady = (v) => { this.homes = v; this.repaint(); }; this.shine(); if (!this.map.getLayer('houses')) this.map.addLayer(t, 'plan-case');
+  }
+  private ask = false; private real = false; private homes = false; private ice = false; private town: TownLayer | null = null; private sun = { alt: 0, az: 200, high: 30 };
+  /** Light for the houses: snow on a roof looks like the snow around it at this hour. */
+  private shine(): void {
+    const t = this.town, g = this.cape; if (!t && !g) return; const p = this.pal, { alt, az, high } = this.sun, sat = this.base === 'sat', e = linear(sat ? (p.dark ? '#7C8796' : '#E4E8EE') : under('#E3EAF4', p)).map((v) => v / 0.82), day = Math.max(0, Math.min(1, (alt + 1) / 6)), low = Math.max(0, Math.min(1, (9 - alt) / 9)) * day, r = Math.PI / 180, up = Math.sin(high * r);
+    const part = 0.26 + 0.2 * day, warm = [1 + 0.35 * low, 1, 1 - 0.38 * low], hour = (new Date().getUTCHours() + Math.round(this.map.getCenter().lng / 15) + 24) % 24;
+    const light: TownLight = { sky: e.map((v) => v * (1 - part)) as [number, number, number], key: e.map((v, i) => (v * part * warm[i]) / Math.max(0.3, up)) as [number, number, number], dir: [Math.sin(az * r) * Math.cos(high * r), up, Math.cos(az * r) * Math.cos(high * r)], fog: linear(p.fog), dark: Math.max(0, Math.min(1, (1 - alt) / 5)), awake: hour >= 23 || hour < 6 ? 0.35 : hour >= 22 ? 0.7 : 1, snow: sat ? 0 : 0.4 }; if (t) t.light = light; if (g) g.light = light;
+    this.map.triggerRepaint();
+  }
   /** Resolves when every tile in sight is drawn, at the latest after ms. */
   still(ms: number): Promise<void> { return new Promise((r) => { const t = setTimeout(r, ms), look = (): void => { if (this.programs.pending) this.map.once('idle', look); else { clearTimeout(t); r(); } }; void this.loaded.then(() => this.map.once('idle', look)); }); }
 
   /** A slow graphics card gets fewer pixels and, when that is not enough, flat ground, so flights and fingers stay smooth. */
   private pace(full: number): void {
     let n = 0, sum = 0, was = 0, k = 1;
+    this.slower = () => { if (this.town) this.town.share *= 0.5; k *= 0.72; const px = Math.max(0.85, full * k); if (px < this.map.getPixelRatio()) this.map.setPixelRatio(px); if (k < 0.6 && this.map.getTerrain()) { this.terrain = false; if (this.tour) this.syncTerrain(); else this.map.once('moveend', () => this.syncTerrain()); } };
     this.map.on('render', () => {
       const t = performance.now(), d = t - was; was = t;
       if (k < 0.5 || d > 500 || !this.map.isMoving()) return;
       sum += d; if (++n < 50) return;
       const avg = sum / n; n = sum = 0;
-      if (avg > 38) { k *= 0.72; const px = Math.max(0.85, full * k); if (px < this.map.getPixelRatio()) this.map.setPixelRatio(px); if (k < 0.6 && this.map.getTerrain()) { this.terrain = false; this.map.once('moveend', () => this.syncTerrain()); } }
+      if (avg > 38) this.slower();
     });
   }
+  slower: () => void = () => {};
   syncTerrain(): void {
     if (!this.isLoaded || !this.map.getSource('dem')) return; // while the graphics card is away the map has no sources
     if (this.opening || this.diving) return; // turning the ground on takes the graphics card a moment, never during the opening flight
@@ -240,19 +325,24 @@ export class LiveMap {
     if (want === !!this.map.getTerrain() || (want && this.raising)) return;
     if (!want) { this.map.setTerrain(null); return; }
     this.raising = true;
-    void this.programs.prepare(true, false).then(() => { this.raising = false; if (wanted() && !this.map.getTerrain() && this.map.getSource('dem')) this.map.setTerrain({ source: 'dem', exaggeration: HILLS }); });
+    void this.programs.prepare(true, false).then(() => { this.raising = false; if (wanted() && !this.map.getTerrain() && this.map.getSource('dem')) { this.map.setTerrain({ source: 'dem', exaggeration: HILLS }); this.unfade(); } });
   }
   private raising = false;
+  /** Over the 3D ground the library fades nothing: pictures that were on their way out when it rose would stay invisible, though they are needed again. */
+  private unfade(): void {
+    const all = (this.map.style as unknown as { tileManagers?: Record<string, { _inViewTiles?: { getAllTiles?(): { resetFadeLogic?(): void }[] } }> } | undefined)?.tileManagers;
+    for (const id of ['snow', 'sat']) for (const t of all?.[id]?._inViewTiles?.getAllTiles?.() ?? []) t.resetFadeLogic?.();
+  }
   /** Everything is on the screen: now what the map needs close to the ground, so that coming closer does not stop. */
   readyBelow(): Promise<void> { return this.programs.prepare(this.terrain && this.base !== 'osm', true); }
   setTerrain(on: boolean): void { this.terrain = on; try { localStorage.setItem(GROUND, on ? '1' : '0'); } catch { /* fine */ } this.syncTerrain(); }
 
   /** the part of the screen that nothing covers */
-  setPads(p: PaddingOptions, animate = true): void {
+  setPads(p: PaddingOptions & { gap?: number }, animate = true): void {
     const o = this.pads;
     if (o.top === p.top && o.right === p.right && o.bottom === p.bottom && o.left === p.left) return;
     this.pads = p;
-    if (!this.opening && !this.diving) this.usePads(animate);
+    if (!this.opening && !this.diving && !this.tour) this.usePads(animate);
   }
   private usePads(animate: boolean): void {
     if (this.again && this.landAt > performance.now()) this.again(); // a flight goes on to its goal, only with the new free space
@@ -265,7 +355,8 @@ export class LiveMap {
     const o = this.map.getPadding(), p = this.pads;
     if (Math.abs((o.top ?? 0) - (p.top ?? 0)) + Math.abs((o.right ?? 0) - (p.right ?? 0)) + Math.abs((o.bottom ?? 0) - (p.bottom ?? 0)) + Math.abs((o.left ?? 0) - (p.left ?? 0)) > 1) this.usePads(true);
   }
-  private opening = false;
+  /** the visitor has moved the map */
+  touched = false; private opening = false;
   private landAt = 0; private again: (() => void) | null = null;
   /** A flight that can be started once more from where it is, when the free space changes on the way. */
   private flight(go: (ms: number) => void, ms: number): void {
@@ -307,7 +398,7 @@ export class LiveMap {
   /** metres from the camera to the place it looks at, and the zoom that gives such a distance */
   get reach(): number { return this.span(0) / 2 ** this.map.getZoom(); }
   zoomAt(dist: number): number { return Math.log2(this.span(0) / dist); }
-  private span(z: number): number { const m = this.map; return ((m.getContainer().clientHeight / 2 / Math.tan((m.getVerticalFieldOfView() * Math.PI) / 360)) * (40075016.686 * Math.cos((m.getCenter().lat * Math.PI) / 180))) / (512 * 2 ** z); }
+  private span(z: number): number { const m = this.map; return ((sizeOf(m).H / 2 / Math.tan((m.getVerticalFieldOfView() * Math.PI) / 360)) * (40075016.686 * Math.cos((m.getCenter().lat * Math.PI) / 180))) / (512 * 2 ** z); }
   /** Asks for the tiles around the landing point in advance, while the globe is still on screen. */
   warm(at: [number, number], from: number, to: number): void {
     const t = this.tiles ?? (this.map.getSource('omt') as unknown as { tiles?: string[] } | undefined)?.tiles?.[0];
@@ -320,6 +411,11 @@ export class LiveMap {
         fetch(u, { priority: 'low' } as RequestInit).catch(() => {});
       }
     }
+  }
+  /** The pictures of the land around the finish come while the flight is on its way there. */
+  warmLand(at: [number, number], from: number, to: number): void {
+    if (!this.real || this.base === 'osm' || thrifty()) return; const s = Math.sin((at[0] * Math.PI) / 180), fx = at[1] / 360 + 0.5, fy = 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+    for (let z = from; z <= to; z++) { const n = 2 ** z, x = Math.floor(fx * n - 0.5), y = Math.floor(fy * n - 0.5); for (const dx of [0, 1]) for (const dy of [0, 1]) fetch(LAND.replace('{z}', '' + z).replace('{x}', '' + (x + dx)).replace('{y}', '' + (y + dy)), { priority: 'low' } as RequestInit).catch(() => {}); }
   }
   onHover(show: (lat: number, lon: number, x: number, y: number) => void, hide: () => void): void {
     let t = 0;

@@ -1,7 +1,7 @@
 import { downloadGpx, gpsPoints, live, on, refreshAll, setFollow } from '../live.ts';
 import type { LiveMap } from '../map/map.ts';
 import type { Base } from '../map/style.ts';
-import { $, h, hover, toast } from './dom.ts';
+import { $, h, hover, onEscape, toast } from './dom.ts';
 import { icon } from './icons.ts';
 
 let pop: HTMLElement | null = null;
@@ -9,23 +9,26 @@ export function closePop(): void { if (pop) document.getElementById(pop.dataset.
 export function openPop(anchor: HTMLElement, el: HTMLElement): void {
   if (pop) { const same = pop.dataset.for === anchor.id; closePop(); if (same) return; }
   el.dataset.for = anchor.id;
-  document.body.append(el);
+  document.body.append(el); fitPop(anchor, el);
+  pop = el; anchor.setAttribute('aria-expanded', 'true');
+  el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+}
+/** Finds the place beside its button; once more when the card has grown. */
+export function fitPop(anchor: HTMLElement, el: HTMLElement): void {
   const a = anchor.getBoundingClientRect(), w = el.offsetWidth, hh = el.offsetHeight;
   // beside the button when they stand in a column, below it when they lie in a row
   const box = anchor.closest('.tools'), side = a.left - w - 10 > 12 && !(box && getComputedStyle(box).flexDirection === 'row');
   const left = side ? a.left - w - 10 : Math.max(12, Math.min(innerWidth - w - 12, a.left)), top = Math.max(12, Math.min(innerHeight - hh - 12, side ? a.top : a.bottom + 10));
   el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.setProperty('--o', left < a.left - 20 ? 'top right' : 'top left');
-  pop = el; anchor.setAttribute('aria-expanded', 'true');
-  el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
 }
 addEventListener('pointerdown', (e) => { const t = e.target as HTMLElement; if (pop && !pop.contains(t) && !t.closest('#' + pop.dataset.for)) closePop(); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+onEscape(1, () => !!pop && (closePop(), true));
 
 const BASES: [Base, string, string][] = [
   ['winter', 'Зимова', 'linear-gradient(160deg,#eef3f8 45%,#afcde6 46%)'], ['sat', 'Супутник', 'linear-gradient(160deg,#3c5135 45%,#12304c 46%)'], ['osm', 'OpenStreetMap', 'linear-gradient(160deg,#f2efe9 45%,#aad3df 46%)'],
 ];
 
-export interface ToolActions { whole(): void; toYura(): void; share(): void; gpx?: boolean }
+export interface ToolActions { whole(): void; toYura(): void; share(): void; chat(): void; gpx?: boolean }
 let north: HTMLElement | null = null;
 /** The buttons stand there from the start; the map may come a moment later. */
 export function initTools(map: () => LiveMap | null, act: ToolActions): void {
@@ -70,7 +73,8 @@ export function initTools(map: () => LiveMap | null, act: ToolActions): void {
     });
     openPop(more, el);
   });
-  nav.append(more);
+  const talk = tool('t-chat', 'chat', 'Чат ефіру', act.chat); talk.hidden = true; talk.setAttribute('aria-pressed', 'false'); // phones: under the live video there is room for it
+  nav.append(more, talk);
 }
 /** the needle of the compass follows the map */
 export function toolsFor(view: LiveMap): void {

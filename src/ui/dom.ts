@@ -12,6 +12,11 @@ export const wide = matchMedia('(min-width: 900px)');
 export const hover = matchMedia('(hover: hover) and (pointer: fine)');
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+/** Escape closes one thing at a time, what lies on top first. An open dialog is closed by the browser itself. Each function tells whether it had something to close. */
+const tops: [rank: number, close: () => boolean][] = [];
+export const onEscape = (rank: number, close: () => boolean): void => { tops.push([rank, close]); tops.sort((a, b) => a[0] - b[0]); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) tops.some(([, close]) => close()); });
+
 let toastEl: HTMLElement | null = null, toastT = 0;
 export function toast(msg: string): void {
   toastEl?.remove(); clearTimeout(toastT);

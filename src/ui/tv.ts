@@ -17,6 +17,9 @@ const alone = (): boolean => may && wide.matches && !closed && !small && !thrift
 
 const src = (muted: boolean) => `https://player.twitch.tv/?channel=${TWITCH}&parent=${encodeURIComponent(location.hostname)}&muted=${muted}&autoplay=true`;
 export const isPlaying = (): boolean => state === 'play';
+let chat: () => void = () => {};
+/** what the chat button in the bar does */
+export const onChat = (f: () => void): void => { chat = f; };
 let onChange: () => void = () => {};
 export const onTv = (f: () => void): void => { onChange = f; };
 
@@ -42,8 +45,8 @@ function render(muted = true): void {
     if (state === 'off') {
       box.append(h(`<div class="tv-bar">${twitchMark()}<span class="grow">Ефір зараз вимкнено</span><a href="${channelUrl}" target="_blank" rel="noopener" aria-label="Відкрити канал на Twitch">${icon('out', 18)}</a></div>`));
     } else {
-      box.append(h(`<div class="tv-bar"><span class="live">Ефір</span><span class="views">${icon('eye')}<span class="v"></span></span><span class="grow"></span><a href="${channelUrl}" target="_blank" rel="noopener" aria-label="Відкрити на Twitch">${icon('out', 18)}</a>${state === 'play' ? `<button type="button" aria-label="Зупинити відео">${icon('close', 18)}</button>` : ''}</div>`));
-      box.querySelector('button')?.addEventListener('click', closeTv);
+      box.append(h(`<div class="tv-bar"><span class="live">Ефір</span><span class="views">${icon('eye')}<span class="v"></span></span><span class="grow"></span><button type="button" class="tv-chat" aria-pressed="false" aria-label="Чат ефіру">${icon('chat', 18)}</button><a href="${channelUrl}" target="_blank" rel="noopener" aria-label="Відкрити на Twitch">${icon('out', 18)}</a>${state === 'play' ? `<button type="button" class="tv-stop" aria-label="Зупинити відео">${icon('close', 18)}</button>` : ''}</div>`));
+      box.querySelector('.tv-stop')?.addEventListener('click', closeTv); box.querySelector('.tv-chat')!.addEventListener('click', () => chat());
       if (state === 'play') {
         const f = document.createElement('iframe');
         f.allow = 'autoplay; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.title = 'Прямий ефір Юри на Twitch'; f.src = src(muted);

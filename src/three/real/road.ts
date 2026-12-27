@@ -105,6 +105,13 @@ export class Road {
     if (Math.abs(d) > far || (s <= 0 || s >= (c.n - 1.01) * STEP) && sd > 0.5 && Math.abs(d) < far) { if (Math.abs(d) > far) return null; const e = s <= 0 ? 0 : c.n - 1; if (Math.hypot(x - c.x[e], z - c.z[e]) > Math.abs(d) + 0.01) return null; }
     return { s, d, half: c.half[Math.min(c.n - 1, Math.round(s / STEP))] };
   }
+  /** Nobody waits for a car on a bridge: the nearest place where the snow can make room for him, up to sixty metres on. */
+  foot(s: number): number {
+    const free = (q: number): boolean => { for (let i = Math.round((q - 10) / STEP); i <= (q + 10) / STEP; i++) if (this.deck[i]) return false; return q > 12 && q < (this.c.n - 8) * STEP; };
+    for (let k = 0; k <= 60; k += STEP) for (const q of [s + k, s - k]) if (free(q)) return q; return s;
+  }
+  /** 0..1: he is on a bridge, with a rail at his elbow; comes and goes over a few steps */
+  bridge(s: number): number { let k = 0; const f = Math.max(0, Math.min(this.c.n - 1.001, s / STEP)), i = f | 0, on = (j: number): number => +(this.deck[Math.max(0, Math.min(this.c.n - 1, j))] === 1); for (let j = -2; j <= 2; j++) k += on(i + j) + (on(i + j + 1) - on(i + j)) * (f - i); return Math.min(1, k / 3); }
   private mix(v: Float32Array, s: number): number { const f = Math.max(0, Math.min(this.c.n - 1.001, s / STEP)), i = f | 0; return v[i] + (v[i + 1] - v[i]) * (f - i); }
   /** its surface reaches that far; beyond, the other carriageway begins */
   owns(q: Spot): boolean { return Math.abs(q.d) <= this.mix(this.room[q.d > 0 ? 0 : 1], q.s) + 0.03; }

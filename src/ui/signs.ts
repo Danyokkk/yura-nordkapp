@@ -1,11 +1,12 @@
 // The gantry: LED board with the chance and the countdown, blue sign with road distances, snow caps when snow lies there.
-import { DEAD, START } from '../core/config.ts';
+import { DEAD, GLOBE, START } from '../core/config.ts';
+import { dist } from '../core/route.ts';
 import { fmtDateLong, fmtTime, km, span } from '../core/format.ts';
 import { boardDeed } from '../core/deed.ts';
-import { finishAt, isFresh, live, numbers, scene, sky, standing } from '../live.ts';
+import { finishAt, hasPos, isFresh, live, numbers, pos, scene, sky, standing } from '../live.ts';
 import { kindOf } from '../data/weather.ts';
 import { fmtDeg } from '../core/format.ts';
-import { ahead, fromKyiv } from './ahead.ts';
+import { ahead, behind, fromKyiv } from './ahead.ts';
 import { $, esc, put } from './dom.ts';
 import { Led, bigWidth, smallWidth, type Cell, type Lamp } from './led.ts';
 
@@ -39,11 +40,11 @@ function lines(now: number): string[] {
     if (t) { out.push(`У ДОРОЗІ ${span(t - START)}`.toUpperCase()); if (t < DEAD) out.push(`НА ${span(DEAD - t)} РАНІШЕ`.toUpperCase()); }
     return out.filter((x) => smallWidth(x) <= COLS - 4);
   }
-  const is = scene(now), deeds = is.by === 'stream' || (isFresh(now) && live.speed != null) ? boardDeed(is, standing(now), live.speed) : [], deed = deeds.find((x) => smallWidth(x.toUpperCase()) <= COLS - 4);
+  const is = scene(now), deeds = is.by === 'stream' || is.by === 'map' || (isFresh(now) && live.speed != null) ? boardDeed(is, standing(now), live.speed) : [], deed = deeds.find((x) => smallWidth(x.toUpperCase()) <= COLS - 4);
   if (deed) out.push(deed);
   if (n.cp && !live.planner.waiting) out.push(`${n.cp.name} ЗА ${km(n.cp.km)} КМ`);
   if (w) out.push(`ТАМ ${fmtDeg(w.temp)}, ${kindOf(w.code).text}`);
-  if (n.his != null && n.need != null) out.push(`ЇДЕ ${km(n.his)}, ТРЕБА ${km(n.need)} КМ/Д`);
+  if (n.his != null && n.need != null && n.need >= 1) out.push(`ЇДЕ ${km(n.his)}, ТРЕБА ${km(n.need)} КМ/Д`);
   if (s.sun.alt > -0.8 && s.day.set && s.day.set > now) out.push(`СВІТЛА ЩЕ ${span(s.day.set - now)}`);
   else if (s.day.length === 0) out.push('ПОЛЯРНА НІЧ');
   if (s.aurora > 0.35 && s.sun.alt < -8 && live.kp != null) out.push(`МОЖЛИВЕ СЯЙВО, KP ${Math.round(live.kp)}`);
@@ -83,15 +84,16 @@ export function boardPicture(px: number): HTMLCanvasElement {
 }
 
 let signKey = '';
+/** The European roads have green plates. Another number gets the word before it: «4 від Нордкапу» would read like a distance. */
+const plate = (road: string): string => (/^E/.test(road) ? `<span class="erod">${esc(road)}</span>` : `<span class="erod own">траса\u00a0${esc(road)}</span>`);
 export function updateSign(): void {
-  const rows = ahead(), el = $('sign'), road = live.place?.road, kyiv = fromKyiv(), key = JSON.stringify([rows.map((r) => [r.name, Math.round(r.km)]), road, kyiv]);
+  const fin = numbers().finished, home = fin && !(hasPos() && dist(...pos(), ...GLOBE) < 3) /* he has left the finish */, rows = fin ? behind() : ahead(), el = $('sign'), road = live.place?.road, kyiv = fromKyiv(), key = JSON.stringify([rows.map((r) => [r.name, Math.round(r.km)]), road, kyiv, fin, home]);
   if (key === signKey) return;
   signKey = key;
   const caps = el.querySelector('.cap');
   const body = rows.length
-    ? `<div class="sign-top">${road ? `<span class="erod">${esc(road)}</span>` : ''}<span>${kyiv ? 'від Києва дорогою, км' : 'попереду дорогою, км'}</span></div><ul>${rows.map((r) => `<li><span>${esc(r.name)}</span><span>${km(r.km)}</span></li>`).join('')}</ul>`
-    : numbers().finished ? '<div class="sign-top"><span>фініш</span></div><ul><li><span>Нордкап</span><span>0</span></li></ul>'
-      : '<div class="sign-top"><span>попереду дорогою, км</span></div><i class="skel"></i><i class="skel" style="width:74%"></i><i class="skel" style="width:54%"></i>';
+    ? `<div class="sign-top">${road ? plate(road) : ''}<span>${home ? 'від Нордкапу дорогою, км' : fin ? 'позаду дорогою, км' : kyiv ? 'від Києва дорогою, км' : 'попереду дорогою, км'}</span></div><ul>${rows.map((r) => `<li><span>${esc(r.name)}</span><span>${km(r.km)}</span></li>`).join('')}</ul>`
+    : '<div class="sign-top"><span>попереду дорогою, км</span></div><i class="skel"></i><i class="skel" style="width:74%"></i><i class="skel" style="width:54%"></i>';
   el.innerHTML = body;
   if (caps) el.append(caps);
 }

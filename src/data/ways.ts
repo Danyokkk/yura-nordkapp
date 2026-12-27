@@ -5,7 +5,7 @@ import { CLASSES, Net, halfOf, type Cls, type Way } from '../core/course.ts';
 import type { Get } from './around.ts';
 
 /** a house: its corners one after another, metres; how high its walls stand */
-export interface House { x: number; z: number; ring: [number, number][]; high: number }
+export interface House { x: number; z: number; ring: [number, number][]; high: number; /** the same for this house in the scene and on the map: its colour and windows follow from it */ key: number }
 export interface Sheet { z: number; x: number; y: number; t: VectorTile; ways: Way[]; houses: House[]; /** places where people live: the streets there have lamps */ homes: [number, number][][] }
 /** the finest vector tiles there are */
 export const FINE = 14;
@@ -28,6 +28,22 @@ export function cut(l: P[], e: number): P[][] {
 }
 const isCls = (c: string): c is Cls => (CLASSES as readonly string[]).includes(c);
 
+/** The houses of one tile. */
+export function homes(t: VectorTile, z: number, x: number, y: number, f: Frame): House[] {
+  const n = 2 ** z, out: House[] = [], L = t.layers.building, X = (p: P, e: number) => f.x((x + p.x / e) / n), Z = (p: P, e: number) => f.z((y + p.y / e) / n);
+  for (let i = 0; i < (L?.length ?? 0); i++) {
+    const v = L.feature(i), p = v.properties; if (v.type !== 3 || p.hide_3d) continue; const e = v.extent || 4096;
+    for (const r of v.loadGeometry()) {
+      let a = 0, cx = 0, cy = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const k = r[j].x * r[i].y - r[i].x * r[j].y; a += k; cx += (r[j].x + r[i].x) * k; cy += (r[j].y + r[i].y) * k; }
+      if (a <= 0) continue; cx /= 3 * a; cy /= 3 * a; // rings that turn the other way are courtyards
+      if (cx < 0 || cx >= e || cy < 0 || cy >= e) continue; // it belongs to the tile next to this one
+      const ring = r.slice(0, -1).map((q): [number, number] => [X(q, e), Z(q, e)]); if (ring.length < 3) continue;
+      out.push({ x: X({ x: cx, y: cy }, e), z: Z({ x: cx, y: cy }, e), ring, high: Math.max(2.6, +(p.render_height ?? 5) - +(p.render_min_height ?? 0)), key: (Math.round((x + cx / e) * 4096) * 7919 + Math.round((y + cy / e) * 4096) * 104729) % 2147483647 });
+    }
+  }
+  return out;
+}
+
 /** Everything the scene builds from one tile; north: the narrower roads of Norway. */
 export function sheet(t: VectorTile, z: number, x: number, y: number, f: Frame, north: boolean): Sheet {
   const n = 2 ** z, out: Sheet = { z, x, y, t, ways: [], houses: [], homes: [] }, E = 4096;
@@ -40,16 +56,7 @@ export function sheet(t: VectorTile, z: number, x: number, y: number, f: Frame, 
       out.ways.push({ p: q, cls, one, ramp, paved: p.surface ? p.surface === 'paved' : !small, over: p.brunnel === 'bridge' ? 'bridge' : p.brunnel === 'tunnel' ? 'tunnel' : '', half: halfOf(cls, !!one, ramp, north) * (p.service === 'driveway' || p.service === 'parking_aisle' ? 0.9 : 1) });
     }
   });
-  each('building', (v, p) => {
-    if (v.type !== 3 || p.hide_3d) return; const e = v.extent || E;
-    for (const r of v.loadGeometry()) {
-      let a = 0, cx = 0, cy = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const k = r[j].x * r[i].y - r[i].x * r[j].y; a += k; cx += (r[j].x + r[i].x) * k; cy += (r[j].y + r[i].y) * k; }
-      if (a <= 0) continue; cx /= 3 * a; cy /= 3 * a; // rings that turn the other way are courtyards
-      if (cx < 0 || cx >= e || cy < 0 || cy >= e) continue; // it belongs to the tile next to this one
-      const ring = r.slice(0, -1).map((q): [number, number] => [X(q, e), Z(q, e)]); if (ring.length < 3) continue;
-      out.houses.push({ x: X({ x: cx, y: cy }, e), z: Z({ x: cx, y: cy }, e), ring, high: Math.max(2.6, +(p.render_height ?? 5) - +(p.render_min_height ?? 0)) });
-    }
-  });
+  out.houses = homes(t, z, x, y, f);
   each('landuse', (v, p) => { if (v.type === 3 && /residential|commercial|retail|industrial/.test('' + p.class)) for (const r of v.loadGeometry()) out.homes.push(r.map((q) => [X(q, v.extent || E), Z(q, v.extent || E)])); });
   return out;
 }

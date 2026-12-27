@@ -1,10 +1,10 @@
-// Where he sits down to eat: the corner table of a filling station by the road. The light of the room is baked in Blender;
-// the sky, the weather, the trees, the cars, the clock and the light on him are live.
+// Where he sits down: the corner table of a filling station, of a burger place or of a hotel room, and the door of a restroom
+// where only his things wait. The light of the rooms is baked in Blender; the sky, the weather, the trees, the cars, the clock and the light on him are live.
 import {
   BackSide, BufferAttribute, Color, CustomBlending, HalfFloatType, Group, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, PerspectiveCamera, PlaneGeometry,
   BoxGeometry, CanvasTexture, Scene, ShaderMaterial, SphereGeometry, SRGBColorSpace, Texture, UniformsLib, UniformsUtils, Vector2, Vector3, WebGLRenderTarget, type IUniform, type Object3D, type WebGLCubeRenderTarget, type WebGLRenderer,
 } from 'three';
-import type { Cond } from './cond.ts';
+import type { Cond, Kind } from './cond.ts';
 import { lite, model, onBack } from './gl.ts';
 import { noiseTex } from './noise.ts';
 import { paintOf } from './paint.ts';
@@ -14,8 +14,15 @@ import type { Light } from './sky.ts';
 export const GLASS = 1.35;
 /** the road behind the forecourt: straight, along Z */
 export const ROAD = new Vector2(21.2, -0.13);
+type Pair = readonly [number, number];
 /** the camera: what it turns around, and how far it may go without seeing walls that were never drawn */
-export const AIM = new Vector3(0, 0.98, 0), HOME = { yaw: -0.86, pitch: 0.1 }, REACH = { yaw: [-1.3, 0.1], pitch: [-0.04, 0.4], zoom: [1.6, 3.3] } as const;
+export interface View { aim: Vector3; yaw: number; pitch: number; yaws: Pair; pitches: Pair; zooms: Pair }
+const TABLE: View = { aim: new Vector3(0, 0.98, 0), yaw: -0.86, pitch: 0.1, yaws: [-1.3, 0.1], pitches: [-0.04, 0.4], zooms: [1.6, 3.3] };
+const VIEW: Record<Kind, View> = { station: TABLE, burger: TABLE, hotel: TABLE, wc: { aim: new Vector3(-0.12, 1.14, 0.3), yaw: -0.34, pitch: 0.04, yaws: [-0.95, 0.25], pitches: [-0.02, 0.24], zooms: [2, 3.5] } };
+/** the glass in the wall: from the sill to the top, and along Z */
+const WIN: Record<Kind, [number, number, number, number]> = { station: [0.36, 2.79, -3.2, 2.62], burger: [0.45, 2.79, -3.2, 2.62], hotel: [0.83, 2.28, -3.2, 0.95], wc: [9, 9, 9, 9] };
+/** what one room needs */
+interface Place { kind: Kind; parts: Object3D[]; room: Texture; pano: Texture; day: Texture | null; dayP: Promise<void> | null }
 /** things with this layer are seen in the window pane at night */
 export const MIRRORED = 2;
 /** the paper star in the window */
@@ -68,7 +75,7 @@ void main() {
   gl_FragColor = vec4(c, 1.);${END}}`;
 
 /** The pane: the night outside turns it into a mirror of the room; frost in the corners when it is cold. */
-const PANE = /* glsl */ `varying vec3 vW; uniform sampler2D tMir, tPano, uN; uniform mat4 uMirM; uniform float uLamp, uFrost, uReal; uniform vec3 uSky;
+const PANE = /* glsl */ `varying vec3 vW; uniform sampler2D tMir, tPano, uN; uniform mat4 uMirM; uniform float uLamp, uFrost, uReal; uniform vec3 uSky; uniform vec4 uWin;
 ${DEC}
 void main() {
   vec3 v = normalize(vW - cameraPosition); float k = 1. - abs(v.x), f = .085 + .915 * k * k * k * k * k;
@@ -79,7 +86,7 @@ void main() {
     c = dec(tPano, vec2(.5 - atan(d.x, d.z) / 6.2831853, .5 - asin(clamp(d.y, -1., 1.)) / 3.1415927), 16.) * uLamp;
   }
   // frost grows from the frames
-  float z = vW.z < -2.05 ? -2.62 : vW.z < -.62 ? -1.335 : vW.z < 1. ? .175 : 9., e = z > 8. ? 0. : smoothstep(.34, .86, abs(vW.z - z) / .75 * .62 + (1. - smoothstep(.36, 1.1, vW.y)) * .62 + (texture2D(uN, vW.zy * 1.3).r - .5) * .5);
+  float z = vW.z < -2.05 ? -2.62 : vW.z < -.62 ? -1.335 : vW.z < 1. ? .175 : 9., e = z > 8. ? 0. : smoothstep(.34, .86, abs(vW.z - z) / .75 * .62 + (1. - smoothstep(uWin.x, uWin.x + .74, vW.y)) * .62 + (texture2D(uN, vW.zy * 1.3).r - .5) * .5);
   float ice = e * uFrost * (.35 + .65 * texture2D(uN, vW.zy * 5.).b) * step(vW.y, 2.33); vec3 white = vec3(.20, .22, .25) * uLamp + uSky * .5;
   float a_ = f + ice * .55 * (1. - f); gl_FragColor = vec4(c, 1.);${'\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n'}
   vec3 mir = gl_FragColor.rgb * f; gl_FragColor = vec4(white, 1.);${'\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n'}
@@ -97,21 +104,27 @@ export class Station {
   root = new Group();
   /** pumps, roof and price tower: only where the map or the stream shows a filling station */
   private yard: Object3D | null = null;
+  /** everything behind the window; a restroom has none */
+  private out: Object3D[] = []; wood: Object3D | null = null;
+  /** the room that is shown now */
+  kind: Kind = 'station';
+  get view(): View { return VIEW[this.kind]; }
+  private places = new Map<Kind, Promise<Place>>(); private here: Place | null = null; private M: Record<string, ShaderMaterial> = {}; private decor: Object3D[] = []; private fuel = true;
   /** light of the whole room for him and the things on his table */
   env: Texture | null = null;
   ready: Promise<void>;
   private r: WebGLRenderer; private gen: PMREMGenerator; private rt: WebGLCubeRenderTarget | null = null; private key = '';
   private u: Record<string, IUniform> = {
     tRoom: { value: null }, tDay: { value: null }, tYard: { value: null }, tPano: { value: null }, tMir: { value: null }, uN: { value: noiseTex() }, uMirM: { value: new Matrix4() },
-    uLamp: { value: 1.6 }, uOut: { value: 1.6 }, uSky: { value: new Color() }, uHor: { value: new Color() }, uZen: { value: new Color() }, uFuel: { value: 1 }, uSnow: { value: 0.6 }, uWet: { value: 1 }, uDay: { value: 0 }, uFrost: { value: 0 }, uReal: { value: 0 }, uClip: { value: 0 }, uStar: { value: 1 },
+    uLamp: { value: 1.6 }, uOut: { value: 1.6 }, uSky: { value: new Color() }, uHor: { value: new Color() }, uZen: { value: new Color() }, uFuel: { value: 1 }, uSnow: { value: 0.6 }, uWet: { value: 1 }, uDay: { value: 0 }, uFrost: { value: 0 }, uReal: { value: 0 }, uClip: { value: 0 }, uStar: { value: 1 }, uWin: { value: WIN.station }, uElse: { value: 0 },
     uPaint: { value: new Color('#d3131f') }, uStrip: { value: new Color('#f04a18') },
   };
   private sphere = new Scene(); private hands: Object3D[] = []; private off = 0; private sign: Mesh | null = null; private word = '';
   private mir: WebGLRenderTarget | null = lite ? null : new WebGLRenderTarget(4, 4, { type: HalfFloatType, samples: 2 }); private mcam = new PerspectiveCamera();
   private wantDay = false;
 
-  constructor(r: WebGLRenderer) {
-    this.r = r; this.gen = new PMREMGenerator(r); this.root.visible = false;
+  constructor(r: WebGLRenderer, kind: Kind) {
+    this.r = r; this.kind = kind; this.gen = new PMREMGenerator(r); this.root.visible = false;
     onBack(() => { this.gen = new PMREMGenerator(r); this.rt = null; this.env = null; this.key = ''; });
     this.ready = this.build();
   }
@@ -119,45 +132,68 @@ export class Station {
     const m = new ShaderMaterial({ vertexShader, fragmentShader, fog, uniforms: { ...(fog ? UniformsUtils.clone(UniformsLib.fog) : {}), ...this.u }, ...more }); return m;
   }
   private async build(): Promise<void> {
-    const u = this.u; u.tDay.value = this.dark();
-    const [g, room, yard, pano] = await Promise.all([model('station'), pic(lite ? 'room-s' : 'room'), pic('yard', false), pic('pano', false)]);
-    u.tRoom.value = room; u.tYard.value = yard; u.tPano.value = pano;
-    const plain = vert(false, false).replace('#include <fog_pars_vertex>\n', '').replace('#include <fog_vertex>\n', ''), get = (n: string) => g.scene.getObjectByName(n) as Mesh;
-    const M: Record<string, ShaderMaterial> = {
+    const u = this.u, first = (this.next = this.kind); u.tDay.value = this.none;
+    const plain = vert(false, false).replace('#include <fog_pars_vertex>\n', '').replace('#include <fog_vertex>\n', ''), M: Record<string, ShaderMaterial> = {
       Room: this.mat(plain, `varying vec3 vW; varying vec2 vU; uniform sampler2D tRoom, tDay, uN; uniform vec3 uSky; uniform float uLamp, uClip;\n${DEC}
 void main() { if (uClip > .5 && vW.x > ${(GLASS - 0.015).toFixed(3)}) discard; vec3 c = dec(tRoom, vU, 4.) * uLamp + dec(tDay, vU, 4.) * uSky; gl_FragColor = vec4(c, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`, false),
-      Glow: this.mat(vert(false, true), `varying vec3 vW; varying vec4 vC; uniform vec3 uStrip; uniform float uLamp, uOut, uFuel, uClip, uStar;\n#include <fog_pars_fragment>
-void main() { bool out_ = vW.x > 1.5; if ((out_ && (uFuel < .5 || uClip > .5)) || (uStar < .5 && distance(vW, ${STAR}) < .23)) discard; vec3 c = vC.a > .5 ? uStrip * 2.6 : vC.rgb * vC.rgb * 64.; gl_FragColor = vec4(c * (out_ ? uOut : uLamp) * .625, 1.);${END}}`, true),
+      Glow: this.mat(vert(false, true), `varying vec3 vW; varying vec4 vC; uniform vec3 uStrip; uniform float uLamp, uOut, uFuel, uClip, uStar, uElse;\n#include <fog_pars_fragment>
+void main() { bool out_ = vW.x > 1.5; if ((out_ && (uFuel < .5 || uClip > .5)) || (uStar < .5 && (uElse > .5 ? vW.x > 1.1 && vW.y > 1.5 : distance(vW, ${STAR}) < .23))) discard; vec3 c = vC.a > .5 ? uStrip * 2.6 : vC.rgb * vC.rgb * 64.; gl_FragColor = vec4(c * (out_ ? uOut : uLamp) * .625, 1.);${END}}`, true),
       Yard: this.mat(vert(false, true), `varying vec4 vC; varying vec2 vU; uniform sampler2D tYard; uniform vec3 uSky, uPaint; uniform float uOut;\n#include <fog_pars_fragment>
 void main() { vec2 q = clamp(vU, .002, .998); float l = min(1.2, pow(texture2D(tYard, vec2((1. + q.x) / 3., q.y)).r, 2.2) * 1.5), s = texture2D(tYard, vec2((2. + q.x) / 3., q.y)).r; vec3 a = vC.a > .5 ? uPaint : vC.rgb; gl_FragColor = vec4(a * (l * uOut + s * uSky), 1.);${END}}`, true),
       Ground: this.mat(vert(true, false), GROUND, true),
       Panes: this.mat(plain, PANE, false, { transparent: true, depthWrite: false, blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor }),
     };
-    for (const n of Object.keys(M)) { const m = get(n); m.material = M[n]; m.removeFromParent(); if (!m.geometry.getAttribute('uv')) m.geometry.setAttribute('uv', new BufferAttribute(new Float32Array(m.geometry.getAttribute('position').count * 2), 2)); this.root.add(m); if (n === 'Room' || n === 'Glow') m.layers.enable(MIRRORED); if (n === 'Panes') m.renderOrder = 7; if (n === 'Yard') this.yard = m; }
+    this.M = M; const [g, yard, place] = await Promise.all([model('station'), pic('yard', false), this.place(first)]); u.tYard.value = yard;
+    for (const n of ['Yard', 'Ground']) { const m = this.dress(g.scene.getObjectByName(n) as Mesh, n); this.out.push(m); if (n === 'Yard') this.yard = m; }
     // behind the baked room stands its panorama on plain walls: it closes the corners that the first view does not show
     const shell = new BoxGeometry(6.57, 2.91, 6.26); shell.setIndex([...shell.index!.array].slice(6)); // open towards the window
     const back = new Mesh(shell, this.mat(plain, `varying vec3 vW; uniform sampler2D tPano; uniform vec3 uSky; uniform float uLamp;\n${DEC}
 void main() { vec3 d = normalize(vW - vec3(${SEEN.x}, ${SEEN.y}, ${SEEN.z})); gl_FragColor = vec4(dec(tPano, vec2(.5 - atan(d.x, d.z) / 6.2831853, .5 - asin(clamp(d.y, -1., 1.)) / 3.1415927), 16.) * uLamp + uSky * .02, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}`, false, { side: BackSide }));
     back.position.set(-1.92, 1.45, -0.075); back.layers.enable(MIRRORED); this.root.add(back);
     // the picture of the whole room as a lamp around him, by day with the real sky in the windows
-    this.sphere.add(new Mesh(new SphereGeometry(10, 64, 32), new ShaderMaterial({ side: BackSide, depthWrite: false, toneMapped: false, uniforms: this.u, vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `varying vec3 vD; uniform sampler2D tPano; uniform vec3 uSky, uHor; uniform float uLamp, uOut, uFuel; ${DEC}
+    this.sphere.add(new Mesh(new SphereGeometry(10, 64, 32), new ShaderMaterial({ side: BackSide, depthWrite: false, toneMapped: false, uniforms: this.u, vertexShader: 'varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `varying vec3 vD; uniform sampler2D tPano; uniform vec3 uSky, uHor; uniform vec4 uWin; uniform float uLamp, uOut, uFuel; ${DEC}
 void main() { vec3 d = normalize(vD), c = dec(tPano, vec2(.5 - atan(d.x, d.z) / 6.2831853, .5 - asin(clamp(d.y, -1., 1.)) / 3.1415927), 16.); float t = ${GLASS.toFixed(2)} / max(d.x, .001); vec2 w = vec2(${SEEN.y} + d.y * t, ${SEEN.z} + d.z * t);
-  float win = step(.02, d.x) * step(.36, w.x) * step(w.x, 2.79) * step(-3.2, w.y) * step(w.y, 2.62), e = d.y / max(d.x, .001), free = uFuel > .5 ? step(.67, e) + step(e, .25) : 1.;
+  float win = step(.02, d.x) * step(uWin.x, w.x) * step(w.x, uWin.y) * step(uWin.z, w.y) * step(w.y, uWin.w), e = d.y / max(d.x, .001), free = uFuel > .5 ? step(.67, e) + step(e, .25) : 1.;
   c = mix(c * uLamp, c * uOut * uFuel + uSky * (d.y > 0. ? min(1., free) : .55), win) + uSky * .035 * (1. - win); gl_FragColor = vec4(c, 1.); }` })));
     // clock: the hands show the time where he is
     const ink = new MeshBasicMaterial({ color: '#0b0c0e' }), red = new MeshBasicMaterial({ color: '#b0120c' });
-    for (const [w, a, b, m] of [[0.017, -0.035, 0.115, ink], [0.0115, -0.04, 0.172, ink], [0.004, -0.055, 0.178, red]] as const) { const o = new Group(), h = new Mesh(new BoxGeometry(w, b - a, 0.003), m); h.position.y = (a + b) / 2; o.add(h); o.position.set(0.24, 2.2, 3.003 - this.hands.length * 0.004); this.root.add(o); this.hands.push(o); }
-    { const o = new Mesh(new BoxGeometry(0.022, 0.022, 0.006), ink); o.position.set(0.24, 2.2, 2.99); o.rotation.z = Math.PI / 4; this.root.add(o); }
+    for (const [w, a, b, m] of [[0.017, -0.035, 0.115, ink], [0.0115, -0.04, 0.172, ink], [0.004, -0.055, 0.178, red]] as const) { const o = new Group(), h = new Mesh(new BoxGeometry(w, b - a, 0.003), m); h.position.y = (a + b) / 2; o.add(h); o.position.set(0.24, 2.2, 3.003 - this.hands.length * 0.004); this.root.add(o); this.hands.push(o); this.decor.push(o); }
+    { const o = new Mesh(new BoxGeometry(0.022, 0.022, 0.006), ink); o.position.set(0.24, 2.2, 2.99); o.rotation.z = Math.PI / 4; this.root.add(o); this.decor.push(o); }
     // a lit word over the coffee machines, in the language of the country
     this.sign = new Mesh(new PlaneGeometry(1.24, 0.31), new MeshBasicMaterial({ transparent: true, color: new Color(1.5, 1.42, 1.3) })); this.sign.position.set(-1.5, 2.52, 2.93); this.sign.rotation.y = Math.PI; this.sign.layers.enable(MIRRORED); this.sign.visible = false; this.root.add(this.sign);
-    if (this.wantDay) await this.needDay();
+    this.show(place); if (this.wantDay) await this.needDay();
   }
+  /** one part of a room gets its material and its place in the scene */
+  private dress(m: Mesh, n: string): Mesh {
+    m.material = this.M[n]; m.removeFromParent(); if (!m.geometry.getAttribute('uv')) m.geometry.setAttribute('uv', new BufferAttribute(new Float32Array(m.geometry.getAttribute('position').count * 2), 2)); this.root.add(m);
+    if (n === 'Room' || n === 'Glow') m.layers.enable(MIRRORED); if (n === 'Panes') m.renderOrder = 7; return m;
+  }
+  /** loads a room once; it stays hidden until it is shown */
+  private place(k: Kind): Promise<Place> {
+    const s = k === 'station', p = this.places.get(k); if (p) return p;
+    const q = Promise.all([model(k), pic((s ? 'room' : k) + (lite ? '-s' : '')), pic(s ? 'pano' : k + '-pano', false)]).then(([g, room, pano]): Place => {
+      const parts = ['Room', 'Glow', 'Panes'].map((n) => { const m = this.dress(g.scene.getObjectByName(n) as Mesh, n); m.visible = false; return m; });
+      return { kind: k, parts, room, pano, day: null, dayP: null };
+    }).catch((e) => { this.places.delete(k); throw e; }); this.places.set(k, q); return q;
+  }
+  private show(p: Place): void {
+    const u = this.u, was = this.here; if (was) for (const o of was.parts) o.visible = false; for (const o of p.parts) o.visible = true; this.here = p; this.kind = p.kind;
+    u.tRoom.value = p.room; u.tPano.value = p.pano; u.tDay.value = p.day ?? this.none; u.uWin.value = WIN[p.kind]; u.uElse.value = p.kind === 'station' ? 0 : 1; this.key = '';
+    for (const o of [...this.out, this.wood]) if (o) o.visible = p.kind !== 'wc'; if (this.yard) this.yard.visible = this.fuel && p.kind === 'station'; for (const o of this.decor) o.visible = p.kind === 'station'; if (this.sign) this.sign.visible = !!this.word && p.kind === 'station';
+  }
+  /** moves into another room; the old one stays in sight until the new one is here */
+  async use(k: Kind): Promise<void> { await this.ready; const p = await this.place(k); if (this.next === k && this.here !== p) { this.show(p); if (this.wantDay) void this.needDay(); } }
+  /** the room that was asked for last */
+  next: Kind = 'station';
+  private none: Texture = this.dark();
   /** one black point: before the picture of the daylight has come there is none */
   private dark(): Texture { const c = document.createElement('canvas'); c.width = c.height = 1; const t = new CanvasTexture(c); t.flipY = false; return t; }
-  private dayP: Promise<void> | null = null;
-  private needDay(): Promise<void> { return (this.dayP ??= pic(lite ? 'day-s' : 'day').then((t) => { this.u.tDay.value = t; }).catch(() => { this.dayP = null; })); }
+  private async needDay(): Promise<void> {
+    const p = this.here; if (!p || p.kind === 'wc') return;
+    await (p.dayP ??= pic(p.kind === 'station' ? (lite ? 'day-s' : 'day') : p.kind + '-day').then((t) => { p.day = t; if (this.here === p) this.u.tDay.value = t; }).catch(() => { p.dayP = null; }));
+  }
   private write(word: string): void {
-    const s = this.sign; if (!s || word === this.word) return; this.word = word; s.visible = !!word; if (!word) return;
+    const s = this.sign; if (!s || word === this.word) return; this.word = word; s.visible = !!word && this.kind === 'station'; if (!word) return;
     const c = document.createElement('canvas'), g = c.getContext('2d')!; c.width = 512; c.height = 128; g.font = '700 92px "Road UA", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.letterSpacing = '10px';
     g.shadowColor = 'rgba(255,190,120,.55)'; g.shadowBlur = 16; g.fillStyle = '#fff3e2'; g.fillText(word, 261, 68);
     const m = s.material as MeshBasicMaterial, t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; t.anisotropy = 4; m.map?.dispose(); m.map = t; m.needsUpdate = true;
@@ -170,7 +206,7 @@ void main() { vec3 d = normalize(vD), c = dec(tPano, vec2(.5 - atan(d.x, d.z) / 
     const u = this.u, day = (this.day = Math.max(0, Math.min(1, (c.sun.alt + 7) / 9)));
     this.wantDay = c.sun.alt > -7; if (this.wantDay && this.u.tRoom.value) void this.needDay().then(() => { this.key = ''; });
     // by day the eye gets used to the light outside: the lamps look weaker
-    u.uLamp.value = 1.62 - 0.72 * day; u.uOut.value = (1.75 - 0.95 * day) * (c.fuel ? 1 : 0.13); u.uDay.value = day; u.uFuel.value = c.fuel ? 1 : 0; if (this.yard) this.yard.visible = c.fuel;
+    u.uLamp.value = 1.62 - 0.72 * day; const fuel = (this.fuel = c.fuel && this.kind === 'station'); u.uOut.value = (1.75 - 0.95 * day) * (fuel ? 1 : 0.13); u.uDay.value = day; u.uFuel.value = fuel ? 1 : 0; if (this.yard) this.yard.visible = fuel;
     u.uSky.value.copy(L.amb).multiplyScalar((L.ambI / Math.PI) * (1 + 0.75 * day)); u.uHor.value.copy(L.hor); u.uZen.value.copy(L.zen); u.uSnow.value = snow; u.uWet.value = wet; u.uFrost.value = Math.max(0, Math.min(1, (-2 - c.temp) / 12));
     const [coat, strip] = paintOf(c.spot); u.uPaint.value.set(coat); u.uStrip.value.set(strip);
     this.off = c.clock - Date.now(); this.write(COFFEE[c.land] ?? '');
@@ -178,7 +214,7 @@ void main() { vec3 d = normalize(vD), c = dec(tPano, vec2(.5 - atan(d.x, d.z) / 
   /** the light on him; made again when the sky has changed */
   light(): Texture | null {
     const u = this.u; if (!u.tPano.value) return null;
-    const s = u.uSky.value as Color, key = [(u.uLamp.value as number).toFixed(2), (u.uOut.value as number).toFixed(2), u.uFuel.value, s.r.toFixed(2), s.g.toFixed(2), s.b.toFixed(2)].join();
+    const s = u.uSky.value as Color, key = [this.kind, (u.uLamp.value as number).toFixed(2), (u.uOut.value as number).toFixed(2), u.uFuel.value, s.r.toFixed(2), s.g.toFixed(2), s.b.toFixed(2)].join();
     if (key !== this.key || !this.rt) { this.key = key; this.rt?.dispose(); this.rt = this.gen.fromScene(this.sphere, 0, 0.1, 50); this.env = this.rt.texture; }
     return this.env;
   }

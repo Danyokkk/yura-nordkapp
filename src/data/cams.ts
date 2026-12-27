@@ -1,5 +1,6 @@
-// The road cameras of Finland (Fintraffic): open pictures of the real road, a new one every ten minutes or so. No key is needed.
+// The road cameras of Finland (Fintraffic, a new picture every ten minutes or so) and of Norway (norway.ts): open pictures of the real road. No key is needed.
 import { nearest, type RoadPt } from '../core/roads.ts';
+import { norCams, norPicture, norShots, norwegian } from './norway.ts';
 
 export interface Cam { id: string; lat: number; lon: number }
 /** a camera beside his road; fin: kilometres along the road from there to the finish */
@@ -20,12 +21,14 @@ async function ask<T>(path = ''): Promise<T> {
 
 /** The cameras that work now. */
 export const working = (l: Feature[]): Cam[] => l.flatMap(({ id, geometry: { coordinates: [lon, lat] }, properties: p }) => (p.collectionStatus === 'GATHERING' && p.presets?.some((q) => q.inCollection) ? [{ id, lat, lon }] : []));
-let list: Promise<Cam[]> | null = null, failed = 0;
-/** All of them, asked for once; after a mistake again in five minutes at the earliest. */
-export function cams(): Promise<Cam[]> {
-  if (!list && Date.now() - failed < 3e5) return Promise.resolve([]);
-  return (list ??= ask<{ features: Feature[] }>().then((d) => working(d.features)).catch((e) => { list = null; failed = Date.now(); console.warn(e); return []; }));
+/** A country is asked for its cameras once; after a mistake again in five minutes at the earliest. */
+function once(get: () => Promise<Cam[]>): () => Promise<Cam[]> {
+  let list: Promise<Cam[]> | null = null, failed = 0;
+  return () => (!list && Date.now() - failed < 3e5 ? Promise.resolve([]) : (list ??= get().catch((e) => { list = null; failed = Date.now(); console.warn(e); return []; })));
 }
+const finland = once(async () => working((await ask<{ features: Feature[] }>()).features)), norway = once(norCams);
+/** All of them; when one country does not answer, the other one is still there. */
+export const cams = async (): Promise<Cam[]> => (await Promise.all([finland(), norway()])).flat();
 /** Those beside a road that is given as latitude, longitude and kilometres to its end, in the order he passes them. */
 export function beside(l: Cam[], road: RoadPt[], reach = 0.35): RoadCam[] {
   // squares of five kilometres and the part of the road in each of them, so that a camera is not compared with the whole way from Kyiv
@@ -61,8 +64,9 @@ export interface Shots { place: string; views: View[] }
 const about = new Map<string, Promise<Feature>>();
 /** Where a camera stands and what it sees now. */
 export async function shots(id: string): Promise<Shots> {
+  if (norwegian(id)) return norShots(id);
   let f = about.get(id); if (!f) about.set(id, f = ask<Feature>('/' + id).catch((e) => { about.delete(id); throw e; }));
   const [a, d] = await Promise.all([f, ask<{ presets: Times }>(`/${id}/data`)]); return { place: place(a), views: order(a, d.presets) };
 }
-/** The address of a picture; small: 384 by 216 points instead of 1280 by 720. */
-export const picture = (v: View, small = false): string => `https://weathercam.digitraffic.fi/${v.id}.jpg?${small ? 'thumbnail=true&' : ''}t=${v.at / 1000}`;
+/** The address of a picture; small: 384 by 216 points instead of 1280 by 720. Norway has one size only. */
+export const picture = (v: View, small = false): string => norwegian(v.id) ? norPicture(v) : `https://weathercam.digitraffic.fi/${v.id}.jpg?${small ? 'thumbnail=true&' : ''}t=${v.at / 1000}`;

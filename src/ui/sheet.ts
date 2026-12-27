@@ -1,15 +1,16 @@
 // The panel: a drawer on a computer, a bottom sheet that follows the finger on a phone.
-import { $, h, wide } from './dom.ts';
+import { $, h, onEscape, wide } from './dom.ts';
 import { icon } from './icons.ts';
 
 const panel = $('panel'), scroll = $('scroll'), more = $('more');
 let open = false, onOpen: (v: boolean) => void = () => {}, onSize: (px: number) => void = () => {};
 export const isOpen = (): boolean => open;
 
-/** height of the sheet that stays visible when it is closed */
+const side = matchMedia('(orientation: landscape) and (max-height: 480px)');
+/** height of the sheet that stays visible when it is closed; while the flight shows the road only the headline does, the map needs the room */
 export function peek(): number {
-  const b = $('board');
-  return b.offsetTop + $('gantry').offsetTop + b.offsetHeight + 14 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sab')) || 0);
+  const b = $('board'), head = $('gantry').offsetTop;
+  return head + ('tour' in document.documentElement.dataset && !side.matches ? 0 : b.offsetTop + b.offsetHeight + 14) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sab')) || 0);
 }
 const range = () => Math.max(0, panel.offsetHeight - peek());
 export function layout(): void {
@@ -37,7 +38,7 @@ export function initSheet(open_: (v: boolean) => void, size: (px: number) => voi
   const b = h<HTMLButtonElement>(`<button class="plate" type="button" data-more aria-expanded="false" aria-controls="more">${icon('chart', 20)}Усі цифри</button>`);
   b.addEventListener('click', () => setOpen(!open));
   $('acts').append(b);
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) setOpen(false); });
+  onEscape(2, () => open && (setOpen(false), true));
 
   // finger
   let id = -1, y0 = 0, base = 0, moved = false, last = 0, lastT = 0, v = 0;
