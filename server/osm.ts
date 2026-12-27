@@ -2,15 +2,18 @@
 // Asked only while he stands, once for each place, and remembered. When it does not answer, the tiles do.
 import { unmanned, type Kind, type Spot } from '../src/core/where.ts';
 
-const URL = 'https://overpass-api.de/api/interpreter', R = 350;
+const URL = 'https://overpass-api.de/api/interpreter', R = 350, BLOCK = 90;
+/** houses where people live */
+const HOMES = 'apartments|residential|house|detached|semidetached_house|terrace|dormitory|bungalow|cabin';
 interface Pt { lat: number; lon: number }
 export interface El { type: string; lat?: number; lon?: number; geometry?: (Pt | null)[]; members?: { role: string; geometry?: (Pt | null)[] }[]; tags?: Record<string, string> }
 
 export const query = (lat: number, lon: number): string => {
   const at = `(around:${R},${lat.toFixed(5)},${lon.toFixed(5)})`, any = (k: string, v?: string) => `nwr${at}[${k}${v ? `~"^(${v})$"` : ''}];`;
-  return `[out:json][timeout:12];(${any('amenity', 'fuel|fast_food|cafe|restaurant|food_court|bar|pub|ice_cream|toilets|shower|bus_station|ferry_terminal|library|cinema|theatre|townhall|place_of_worship')}${any('shop', 'supermarket|convenience|mall|department_store|kiosk|general|outdoor|bakery|yes')}${any('tourism', 'hotel|hostel|motel|guest_house|museum|attraction|viewpoint|gallery|zoo|theme_park')}${any('railway', 'station|halt')}${any('public_transport', 'station')}${any('highway', 'services|rest_area|bus_stop')}${any('historic', 'castle|monument|fort|ruins')}${any('barrier', 'border_control')}${any('aeroway', 'terminal')});out tags geom 300;`;
+  return `[out:json][timeout:12];(${any('amenity', 'fuel|fast_food|cafe|restaurant|food_court|bar|pub|ice_cream|toilets|shower|bus_station|ferry_terminal|library|cinema|theatre|townhall|place_of_worship')}${any('shop', 'supermarket|convenience|mall|department_store|kiosk|general|outdoor|bakery|yes')}${any('tourism', 'hotel|hostel|motel|guest_house|museum|attraction|viewpoint|gallery|zoo|theme_park')}${any('railway', 'station|halt')}${any('public_transport', 'station')}${any('highway', 'services|rest_area|bus_stop')}${any('historic', 'castle|monument|fort|ruins')}${any('barrier', 'border_control')}${any('aeroway', 'terminal')}nwr(around:${BLOCK},${lat.toFixed(5)},${lon.toFixed(5)})[building~"^(${HOMES})$"];);out tags geom 360;`;
 };
 
+const LIVES = RegExp(`^(${HOMES})$`);
 function kindOf(t: Record<string, string>): Kind | null {
   const a = t.amenity, name = t.name ?? t.brand;
   if (a === 'fuel') return 'fuel';
@@ -23,7 +26,8 @@ function kindOf(t: Record<string, string>): Kind | null {
   if (t.shop) return name && /^(supermarket|convenience|mall|department_store|kiosk|general|outdoor)$/.test(t.shop) ? 'shop' : null;
   if (t.highway === 'bus_stop') return name ? 'stop' : null;
   const sight = /^(museum|attraction|viewpoint|gallery|zoo|theme_park)$/.test(t.tourism ?? '') || /^(castle|monument|fort|ruins)$/.test(t.historic ?? '') || /^(library|cinema|theatre|townhall|place_of_worship)$/.test(a ?? '') || /^(services|rest_area)$/.test(t.highway ?? '');
-  return sight && name && t.access !== 'private' ? 'sight' : null; // one without a name tells nobody anything; hospitals and the like are nobody's business
+  if (sight) return name && t.access !== 'private' ? 'sight' : null; // one without a name tells nobody anything; hospitals and the like are nobody's business
+  return LIVES.test(t.building ?? '') ? 'flat' : null;
 }
 /** metres from his point to a place, 0 when he is inside its walls; and the middle of it */
 function reach(e: El, lat: number, lon: number): { m: number; at: [number, number] } | null {
@@ -43,8 +47,8 @@ const apart = (a: Spot, b: Spot): number => { const k = Math.cos((a.at![0] * Mat
 export function spotsOf(all: El[], lat: number, lon: number): Spot[] {
   let list: (Spot & { own?: boolean })[] = [];
   for (const e of all) {
-    const t = e.tags ?? {}, kind = kindOf(t), r = kind && reach(e, lat, lon); if (!kind || !r || r.m > R) continue;
-    const name = t['name:uk'] ?? t.name ?? t.brand ?? null, s: Spot = { kind, name, m: Math.round(r.m), at: [+r.at[0].toFixed(6), +r.at[1].toFixed(6)] };
+    const t = e.tags ?? {}, kind = kindOf(t), r = kind && reach(e, lat, lon); if (!kind || !r || r.m > (kind === 'flat' ? BLOCK : R)) continue;
+    const name = kind === 'flat' ? null : t['name:uk'] ?? t.name ?? t.brand ?? null, s: Spot = { kind, name, m: Math.round(r.m), at: [+r.at[0].toFixed(6), +r.at[1].toFixed(6)] };
     if (kind === 'fuel') { if (t.shop === 'no' || t.automated === 'yes' || /self.?serv/i.test(t.description ?? '')) s.staff = false; else if (t.shop) s.staff = true; }
     if (t.opening_hours) s.hours = t.opening_hours.slice(0, 200); list.push(s);
   }
@@ -61,10 +65,11 @@ export async function elementsAround(lat: number, lon: number): Promise<El[]> {
   const r = await fetch(URL, { method: 'POST', body: 'data=' + encodeURIComponent(query(lat, lon)), headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'place-lookup/1.0' }, signal: AbortSignal.timeout(9000) });
   if (!r.ok) throw Error('osm ' + r.status);
   const d = (await r.json()) as { elements?: El[]; remark?: string }; if (!d.elements || /error/i.test(d.remark ?? '')) throw Error('osm ' + d.remark); // it answers 200 also when it has given up half way
-  return d.elements.filter((e) => kindOf(e.tags ?? {})).map((e) => ({ e, m: reach(e, lat, lon)?.m ?? 1e9 })).sort((a, b) => a.m - b.m).slice(0, 150).map((x) => slim(x.e)); // the nearest are enough, and the shared memory takes no big files
+  const near = d.elements.map((e) => ({ e, k: kindOf(e.tags ?? {}), m: reach(e, lat, lon)?.m ?? 1e9 })).filter((x) => x.k).sort((a, b) => a.m - b.m), homes = near.filter((x) => x.k === 'flat').slice(0, 12);
+  return [...near.filter((x) => x.k !== 'flat').slice(0, 150), ...homes].map((x) => slim(x.e)); // the nearest are enough, and the shared memory takes no big files
 }
 /** Only what is needed later: a town centre has hundreds of outlines. */
-const KEEP = /^(amenity|tourism|shop|railway|public_transport|highway|historic|barrier|aeroway|name|name:uk|brand|opening_hours|automated|description|access)$/;
+const KEEP = /^(building|amenity|tourism|shop|railway|public_transport|highway|historic|barrier|aeroway|name|name:uk|brand|opening_hours|automated|description|access)$/;
 const slim = (e: El): El => {
   const r = (g?: (Pt | null)[]): (Pt | null)[] | undefined => g?.map((p) => p && { lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6) });
   return { type: e.type, ...(e.lat != null && { lat: e.lat, lon: e.lon }), ...(e.geometry && { geometry: r(e.geometry) }), ...(e.members && { members: e.members.filter((m) => m.role !== 'inner').map((m) => ({ role: m.role, geometry: r(m.geometry) })) }), tags: Object.fromEntries(Object.entries(e.tags ?? {}).filter(([k]) => KEEP.test(k)).map(([k, v]) => [k, v.slice(0, 200)])) };

@@ -8,7 +8,7 @@ const MIN = 6e4;
 export type Doing = 'car' | 'walk' | 'stand' | 'rest';
 /** what is known beyond that. eating: only how the drawn figure passes the time in a place with food, no words say it */
 export const ACTS = ['laptop', 'waiting', 'wc', 'bath', 'eating', 'talking'] as const;
-export const ROOMS = ['gas_station', 'burger', 'cafe', 'shop', 'hotel', 'transport_station', 'bathroom', 'other_indoor', 'car'] as const;
+export const ROOMS = ['gas_station', 'burger', 'cafe', 'shop', 'hotel', 'flat', 'transport_station', 'bathroom', 'other_indoor', 'car'] as const;
 export type Act = (typeof ACTS)[number];
 export type Room = (typeof ROOMS)[number];
 
@@ -53,21 +53,21 @@ export interface Scene {
   over?: boolean;
 }
 
-const ROOM: Partial<Record<Kind, Room>> = { fuel: 'gas_station', burger: 'burger', cafe: 'cafe', shop: 'shop', hotel: 'hotel', station: 'transport_station' };
+const ROOM: Partial<Record<Kind, Room>> = { fuel: 'gas_station', burger: 'burger', cafe: 'cafe', shop: 'shop', hotel: 'hotel', flat: 'flat', station: 'transport_station' };
 export const roomOf = (k: Kind): Room | null => ROOM[k] ?? null;
 
 export function judge(s: Signs): Scene {
-  const v = s.place && s.place.sure !== 'no' && s.still >= NAME_MS ? s.place : null, spot = v?.spot ?? null, room = spot ? roomOf(spot.kind) : null;
-  const out = (doing: Doing, by: Scene['by'], act: Act | null = null, r: Room | null = null, at = s.now, is = v): Scene => ({ doing, act, room: r, by, at, spot: is?.spot ?? null, sure: is?.sure ?? 'no', among: is?.among ?? [], chat: false, late: !s.fresh && by !== 'stream' });
+  const v = s.place && s.place.sure !== 'no' && s.still >= NAME_MS ? s.place : null, spot = v?.spot ?? null, room = spot ? roomOf(spot.kind) : null, flat = room === 'flat';
+  const out = (doing: Doing, by: Scene['by'], act: Act | null = null, r: Room | null = null, at = s.now, is = v): Scene => ({ doing, act, room: r, by, at, spot: is?.spot ?? null, sure: is?.sure ?? 'no', among: is?.among ?? [], chat: false, late: !s.fresh && by !== 'stream' && is?.spot?.kind !== 'flat' /* where.ts says a flat only while he can be taken to be there */ });
   if (s.fresh && s.car) return out('car', 'phone', null, 'car', s.now, null);
   const p = counts(s.shot, s.now, s.still) ? s.shot : null;
   const named = !!room && (v?.told ?? 0) >= 3, inside = p?.inside ?? (named ? true : null), seen = p?.at ?? (named ? v!.at : s.now); // several people name the house he sits in
-  if (s.rode && s.now - s.rode < RIDE_MS && !inside) return out('car', 'none', null, 'car', s.rode, null);
+  if (s.rode && s.now - s.rode < RIDE_MS && !inside && !spot?.known) return out('car', 'none', null, 'car', s.rode, null);
   // indoors the position jumps about: somebody who has not left a place for minutes does not walk
   if (s.fresh && (s.kmh ?? 0) > 1.5 && !inside && !(room && s.still > 5 * MIN && inside == null)) return out('walk', 'phone');
   if (inside === false) return out('stand', 'stream', s.day && s.still < HITCH_MS ? 'waiting' : null, null, seen);
-  if (spot && (s.still >= REST_MS || inside)) {
-    if (s.gone && s.now - s.gone.at < 6 * MIN && room) return { ...out('rest', 'stream', s.gone.to, 'bathroom', s.gone.at), chat: true };
+  if (spot && (s.still >= REST_MS || inside || spot.known)) {
+    if (s.gone && s.now - s.gone.at < 6 * MIN && room && !flat) return { ...out('rest', 'stream', s.gone.to, 'bathroom', s.gone.at), chat: true };
     if (inside && room) return { ...out('rest', 'stream', p?.desk ? 'laptop' : null, room, seen), chat: p?.inside == null };
     // by day he mostly stands in front of a filling station and looks for a car (18 pictures of 30), at night he mostly sits inside (55 of 75)
     if (!inside) return !room || (spot.kind === 'fuel' && (s.day || spot.staff === false)) ? out('stand', 'map') : out('rest', 'map', null, room);
@@ -79,4 +79,4 @@ export function judge(s: Signs): Scene {
 /** He lifts his thumb and his sign only while he really waits for a car: the stream shows it, or his phone tells that he stopped less than 45 minutes ago. When it is silent nobody knows. */
 export const hitches = (s: Pick<Scene, 'act' | 'by' | 'over'>, still: number): boolean => !s.over && (s.act === 'waiting' || (s.by === 'phone' && still < 45 * MIN));
 /** The ready picture that shows the same as the 3D figure. */
-export const picture = (s: Scene, still: number): 'car-34' | 'yura-rest' | 'yura-hitch' | 'yura-stand' => (s.doing === 'car' ? 'car-34' : s.doing === 'rest' ? 'yura-rest' : s.doing === 'stand' && hitches(s, still) ? 'yura-hitch' : 'yura-stand');
+export const picture = (s: Scene, still: number): 'car-34' | 'yura-flat' | 'yura-rest' | 'yura-hitch' | 'yura-stand' => (s.doing === 'car' ? 'car-34' : s.doing === 'rest' ? (s.room === 'flat' ? 'yura-flat' : 'yura-rest') : s.doing === 'stand' && hitches(s, still) ? 'yura-hitch' : 'yura-stand');

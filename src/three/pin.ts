@@ -7,6 +7,7 @@ import type { YuraMarker } from '../ui/yura.ts';
 import { calm } from '../ui/dom.ts';
 import { cond, roomOf, type Cond } from './cond.ts';
 import { glow } from './fall.ts';
+import { homely, type Home } from './home.ts';
 import { lie, thawCar } from './thaw.ts';
 import { best, gl, lite, meshes, onBack } from './gl.ts';
 import { SkyLight, dir, lightOf } from './sky.ts';
@@ -34,6 +35,8 @@ export class Pin {
   private spot = new Group();
   private shade = new ShadowMaterial({ opacity: 0.4 }); private reach = { value: 1.45 };
   private car: Group | null = null; private lamps = new Group(); private wheels: Object3D[] = []; private pump: Group | null = null; private shot: Shot = 'one';
+  /** rug and floor lamp while he lives in a flat */
+  private home: Home | null = null;
   private c: Cond | null = null; private on = false; private raf = 0; private was = 0; private turn = 0.3; private dist = 9.2;
   private m: YuraMarker;
   private pitch: () => number; private bearing: () => number; private far: () => boolean;
@@ -119,6 +122,7 @@ export class Pin {
     this.scene.environment = this.air.make(c, l, dir(c.sun.az, c.sun.alt, c.heading), 0, 0); this.scene.environmentIntensity = Math.max(1, 1.9 / l.ambI);
     this.sun.color.copy(l.sun).lerp(new Color('#ffe3c4'), 1 - day); this.sun.intensity = day > 0.5 ? Math.min(5, Math.max(2, l.sunI)) : 2.6;
     this.shade.opacity = 0.24 + 0.2 * day;
+    { const at = table && k === 'flat'; if (at && !this.home) this.spot.add((this.home = homely()).root); if (this.home) { this.home.root.visible = at; this.home.day(day); } }
     const dark = Math.max(0, Math.min(1, (2 - c.sun.alt) / 5)); this.lamps.visible = dark > 0.05; for (const x of this.lamps.children as (Sprite | Mesh)[]) (x.material as MeshBasicMaterial).opacity = dark * (0.3 + 0.7 * dark);
     gl().domElement.style.maskImage = inCar && !lite ? 'linear-gradient(90deg,#0000,#000 14%,#000 86%,#0000),linear-gradient(#000 88%,#0000)' : ''; gl().domElement.style.maskComposite = 'intersect'; // light must not end at the edge of the picture
     this.aim();

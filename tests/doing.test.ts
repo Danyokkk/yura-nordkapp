@@ -108,7 +108,7 @@ test('deed: every answer has words that read well, sleep is not told, and a line
     assert.doesNotMatch(t, /[аеєиіїоуюя] у (?![вф])[аеєиіїоуюя]|[бвгджзйклмнпрстфхцчшщь] в /i, key);
     assert.ok(boardDeed(j, 30 * MIN, null).every((x) => x.length > 3), key); if (j.doing === 'rest' && !j.act) assert.equal(j.room, roomOf(kind) ?? 'other_indoor', key);
   }
-  for (const kind of KINDS) for (const name of ['Назва', null]) { const a = spot(kind, name), t = plain(about(judge(signs({ still: 30 * MIN, fresh: false, kmh: null, place: at(a) })))); assert.match(t, /^Востаннє Юру бачили (біля|на|поруч)[а-яіїєґ’ ]*$/i, t); }
+  for (const kind of KINDS) if (kind !== 'flat') /* see flat.test.ts */ for (const name of ['Назва', null]) { const a = spot(kind, name), t = plain(about(judge(signs({ still: 30 * MIN, fresh: false, kmh: null, place: at(a) })))); assert.match(t, /^Востаннє Юру бачили (біля|на|поруч)[а-яіїєґ’ ]*$/i, t); }
   for (const a of ACTS) if (a !== 'eating' && a !== 'talking') assert.ok(said.has(a), a);
   const board = (s: Partial<Signs>, t: number) => boardDeed(judge(signs({ ...s, still: t * MIN })), t * MIN, 0);
   assert.deepEqual(board({ place: at(fuel) }, 134), ['біля заправки, 2 год', 'біля заправки']);

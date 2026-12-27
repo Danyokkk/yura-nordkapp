@@ -1,4 +1,4 @@
-// Where he sits down: the corner table of a filling station, of a burger place or of a hotel room, and the door of a restroom
+// Where he sits down: the corner table of a filling station, of a burger place, of a hotel room or of a flat, and the door of a restroom
 // where only his things wait. The light of the rooms is baked in Blender; the sky, the weather, the trees, the cars, the clock and the light on him are live.
 import {
   BackSide, BufferAttribute, Color, CustomBlending, HalfFloatType, Group, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, OneFactor, OneMinusSrcAlphaFactor, PMREMGenerator, PerspectiveCamera, PlaneGeometry,
@@ -18,9 +18,9 @@ type Pair = readonly [number, number];
 /** the camera: what it turns around, and how far it may go without seeing walls that were never drawn */
 export interface View { aim: Vector3; yaw: number; pitch: number; yaws: Pair; pitches: Pair; zooms: Pair }
 const TABLE: View = { aim: new Vector3(0, 0.98, 0), yaw: -0.86, pitch: 0.1, yaws: [-1.3, 0.1], pitches: [-0.04, 0.4], zooms: [1.6, 3.3] };
-const VIEW: Record<Kind, View> = { station: TABLE, burger: TABLE, hotel: TABLE, wc: { aim: new Vector3(-0.12, 1.14, 0.3), yaw: -0.34, pitch: 0.04, yaws: [-0.95, 0.25], pitches: [-0.02, 0.24], zooms: [2, 3.5] } };
+const VIEW: Record<Kind, View> = { station: TABLE, burger: TABLE, hotel: TABLE, flat: TABLE, wc: { aim: new Vector3(-0.12, 1.14, 0.3), yaw: -0.34, pitch: 0.04, yaws: [-0.95, 0.25], pitches: [-0.02, 0.24], zooms: [2, 3.5] } };
 /** the glass in the wall: from the sill to the top, and along Z */
-const WIN: Record<Kind, [number, number, number, number]> = { station: [0.36, 2.79, -3.2, 2.62], burger: [0.45, 2.79, -3.2, 2.62], hotel: [0.83, 2.28, -3.2, 0.95], wc: [9, 9, 9, 9] };
+const WIN: Record<Kind, [number, number, number, number]> = { station: [0.36, 2.79, -3.2, 2.62], burger: [0.45, 2.79, -3.2, 2.62], hotel: [0.83, 2.28, -3.2, 0.95], flat: [0.83, 2.28, -3.2, 0.95], wc: [9, 9, 9, 9] };
 /** what one room needs */
 interface Place { kind: Kind; parts: Object3D[]; room: Texture; pano: Texture; day: Texture | null; dayP: Promise<void> | null }
 /** things with this layer are seen in the window pane at night */

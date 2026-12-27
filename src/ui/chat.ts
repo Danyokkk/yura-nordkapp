@@ -1,4 +1,4 @@
-// The chat of his stream. On a computer it floats over the live screen and the map shows through; on a phone it fills the room under the video.
+// The chat of his stream. On a computer it is small and quiet, floats over the window of the stream and is put away together with it; on a phone it fills the room under the video.
 import { TWITCH } from '../core/config.ts';
 import { bare, small, thrifty } from '../core/device.ts';
 import { dress, only, type Piece } from '../core/emotes.ts';
@@ -10,6 +10,7 @@ import { $, calm, h, wide } from './dom.ts';
 import { keepClear } from './goal.ts';
 import { icon } from './icons.ts';
 import { isNear } from './near.ts';
+import { onSide, sideOff } from './side.ts';
 
 /** a message waits this long, so that one the moderators remove at once is never shown */
 const HOLD = 4000, MAX = 70, KEY = 'yuraChat';
@@ -63,7 +64,7 @@ function badges(m: Say): HTMLElement | null {
 function item(m: Say): HTMLElement {
   const li = document.createElement('li'), b = document.createElement('b'), own = badges(m), parts = dress(m.parts, (w) => found(m.user, w)), big = only(parts), coat = m.host || m.note ? null : paintOf(m.user); says.set(li, m); li.dataset.id = m.id; li.dataset.user = m.user; if (m.host) li.dataset.host = ''; if (m.note) li.dataset.note = ''; if (big) li.dataset.big = '';
   b.textContent = m.name; b.style.setProperty('--c', m.color); if (coat) { b.dataset.paint = ''; b.style.backgroundImage = coat.image; b.style.filter = coat.glow; }
-  if (own) li.append(own); li.append(b, ...parts.map((p) => draw(p, big ? 40 : 26))); return li;
+  if (own) li.append(own); li.append(b, ...parts.map((p) => draw(p, wide.matches ? (big ? 28 : 20) : big ? 40 : 26))); return li;
 }
 /** 7TV has told more about some people, or a list has come: they are drawn again. */
 function again(who: string[] | null): void {
@@ -83,12 +84,12 @@ function taken(g: { id?: string; user?: string }): void {
   const his = (id?: string, user?: string): boolean => (g.id ? id === g.id : g.user ? user === g.user : true);
   queue = queue.filter((q) => !his(q.m.id, q.m.user)); for (const li of [...(list?.children ?? [])] as HTMLElement[]) if (his(li.dataset.id, li.dataset.user)) li.remove();
 }
-/** Its place depends on the live screen, the tools and the road camera above it. */
+/** Its place depends on the window of the stream, the tools and the road camera above it. */
 export function placeChat(): void {
-  if (!box || box.hidden) return; const tv = $('tv').getBoundingClientRect(), s = box.style;
-  if (!wide.matches) { s.bottom = s.maxHeight = ''; s.setProperty('--top', Math.round(tv.bottom + (tv.width > innerWidth - 4 ? 0 : 10)) + 'px'); return; }
-  const near = isNear(), over = [...document.querySelectorAll<HTMLElement>(near ? '.near-cam, .near-street' : '.tools')].map((e) => e.getBoundingClientRect()).filter((r) => r.height && (near || r.width > 80)), top = Math.max(20, ...over.map((r) => r.bottom + 12)), room = tv.top - 10 - top;
-  s.bottom = Math.round(innerHeight - tv.top + 10) + 'px'; s.maxHeight = Math.max(36, Math.min(470, room)) + 'px'; box.toggleAttribute('data-short', room < 104); box.toggleAttribute('data-full', near || over.length > 0);
+  if (!box || box.hidden) return; const tv = $('tv'), up = tv.offsetTop, s = box.style;
+  if (!wide.matches) { s.bottom = s.maxHeight = ''; s.setProperty('--top', (sideOff() ? $('seg').offsetTop + $('seg').offsetHeight + 10 : up + tv.offsetHeight + (tv.offsetWidth > innerWidth - 4 ? 0 : 10)) + 'px'); return; }
+  const end = box.offsetLeft + box.offsetWidth, over = [...document.querySelectorAll<HTMLElement>(isNear() ? '.near-cam, .near-street' : '.tools')].filter((e) => e.offsetHeight && e.offsetLeft < end), top = Math.max(20, ...over.map((e) => e.offsetTop + e.offsetHeight + 12)), room = up - 8 - top; // beside the large window it stands left of the tools
+  s.bottom = innerHeight - up + 8 + 'px'; s.maxHeight = Math.max(30, Math.min(232, room)) + 'px'; box.toggleAttribute('data-short', room < 92); box.toggleAttribute('data-none', room < 30);
 }
 function listen(on: boolean): void {
   if (on && !stop) { // a message is drawn at once and shown later: its pictures have come by then
@@ -96,6 +97,10 @@ function listen(on: boolean): void {
   }
   if (!on && stop) { stop(); stop = null; queue = []; list?.replaceChildren(); } // what is removed from now on it would not hear
 }
+/** the column of a computer is put away, the chat with it; kept: it was open then and comes back */
+const away = (): boolean => wide.matches && sideOff(); let kept = false;
+onSide((rest) => { if (away() && open) kept = true; if (away() ? rest : !rest) chatNow(); else placeChat(); });
+wide.addEventListener('change', () => again(null)); // its pictures are larger on a phone
 /** Opens or closes what the visitor asked for, as far as the stream allows it. */
 function show(v: boolean): void {
   open = v; if (v) box ??= build(); if (box) box.hidden = !v;
@@ -105,9 +110,9 @@ function show(v: boolean): void {
 }
 export function toggleChat(v = !open): void {
   if (wide.matches) { asked = v ? 'open' : 'closed'; try { localStorage.setItem(KEY, asked); } catch { /* fine */ } }
-  show(v && !!stream.since);
+  kept = false; show(v && !!stream.since);
 }
 /** The stream has come or gone, or its box has changed. */
-export function chatNow(): void { const v = !!stream.since && (open || alone()); if (v !== open) show(v); else if (open) { for (const b of document.querySelectorAll('.tv-chat, #t-chat')) b.setAttribute('aria-pressed', 'true'); placeChat(); } }
+export function chatNow(): void { const v = !!stream.since && !away() && (open || kept || alone()); if (!away()) kept = false; if (v !== open) show(v); else if (open) { for (const b of document.querySelectorAll('.tv-chat, #t-chat')) b.setAttribute('aria-pressed', 'true'); placeChat(); } }
 document.addEventListener('visibilitychange', () => { clearTimeout(sleep); if (!open) return; if (document.hidden) sleep = window.setTimeout(() => listen(false), 45e3); else listen(true); });
 addEventListener('resize', () => { if (open && !wide.matches !== box!.hasAttribute('data-phone')) box!.toggleAttribute('data-phone', !wide.matches); placeChat(); });

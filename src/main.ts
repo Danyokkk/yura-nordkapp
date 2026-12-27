@@ -26,7 +26,8 @@ import { initGoal, stopTour, tourWords, touring } from './ui/goal.ts';
 import { initSheet, isOpen, layout, peek, setOpen } from './ui/sheet.ts';
 import { buildMore, updateMore } from './ui/more.ts';
 import { initTools, toolsFor } from './ui/tools.ts';
-import { isPlaying, letPlay, onChat, onTv, updateTv } from './ui/tv.ts';
+import { isPlaying, onChat, onTv, updateTv } from './ui/tv.ts';
+import { onSide, sideBox, sideOff } from './ui/side.ts';
 import { stream } from './data/twitch.ts';
 import type { YuraMarker } from './ui/yura.ts';
 import { drawSpace } from './ui/stars.ts';
@@ -102,11 +103,13 @@ const START_ZOOM = () => (there() ? (side.matches ? 13.8 : innerWidth < 700 ? 15
 /** a phone held sideways */
 const side = matchMedia('(max-width: 899px) and (orientation: landscape) and (max-height: 480px)');
 /** On a phone he stands in the middle of the free part of the map. On a short one lower, and if there is no room below either, a step aside: the small picture of the stream must cover neither him nor his name. */
-function onPhone(box: DOMRect, way: boolean): Pads {
-  const bottom = Math.min(peek(), innerHeight * 0.5), floor = innerHeight - bottom, top = isPlaying() ? 354 : Math.max(160, Math.min(200, box.bottom));
+function onPhone(way: boolean): Pads {
+  const tv = sideBox() ?? (sideOff() ? { right: 28, bottom: 66 } : { right: 158, bottom: 142 }); // put away it leaves only its arrow at the edge
+  const bottom = Math.min(peek(), innerHeight * 0.5), floor = innerHeight - bottom, top = isPlaying() ? 354 : Math.max(160, Math.min(200, tv.bottom));
   if (touring()) return { top: 2 * Math.min(Math.max((160 + floor) / 2, 342), floor - 100) - floor, right: 0, bottom, left: 0 }; // the buttons of the flight stand below the car
-  if (way || isPlaying()) return { top, right: 0, bottom, left: 0 };
-  const tv = box.height ? box : { right: 158, bottom: 154 }, rest = doing() === 'rest', want = tv.bottom + (rest ? 208 : 188) + (yura?.el.querySelector<HTMLElement>('.svc')?.offsetWidth ? 40 : 0), y = Math.max((top + floor) / 2, Math.min(want, floor - 14));
+  if (isPlaying() && !way) { const y = Math.max((top + floor) / 2, Math.min(floor - 14, 400 + (doing() === 'car' ? 110 : doing() === 'rest' ? 178 : 158))); return { top: Math.round(2 * y - floor), right: 0, bottom, left: 0 }; } // his head stays in sight under the stream and the buttons
+  if (way) return { top, right: 0, bottom, left: 0 };
+  const rest = doing() === 'rest', want = tv.bottom + (rest ? 196 : 188) + (yura?.el.querySelector<HTMLElement>('.svc')?.offsetWidth ? 40 : 0), y = Math.max((top + floor) / 2, Math.min(want, floor - 14));
   const over = yura?.el.querySelector<HTMLElement>('.svc')?.offsetWidth || 0, half = Math.max(yura?.el.querySelector<HTMLElement>('.tag')?.offsetWidth || 145, over) / 2, x = innerWidth / 2 + (rest ? 34 : 0), least = tv.right + 6 + half - x, most = $('tools').getBoundingClientRect().left - 6 - half - x;
   return { top: Math.round(2 * y - floor), right: 0, bottom, left: want > y + 4 ? Math.round(2 * Math.max(0, Math.min(least, most))) : 0 };
 }
@@ -116,24 +119,22 @@ const pads = (way = false): Pads & { gap?: number } => {
   if (side.matches) return { ...p, top: p.top + 60, right: p.right + 44 };
   if (!wide.matches) return { ...p, top: Math.min(p.top + 250, innerHeight - p.bottom - 28), right: p.right + 90 }; // never lower than the sheet
   // both between the panel and the stream; in a narrow window they stand closer together
-  const tv = $('tv').getBoundingClientRect(), end = tv.height > 200 ? tv.left : innerWidth, x = Math.max(p.left + 78, (p.left + end) / 2 - 79);
+  const end = sideBox()?.left ?? innerWidth, x = Math.max(p.left + 78, (p.left + end) / 2 - 79);
   return { top: Math.max(210, 2 * Math.min(420, innerHeight - 130) - innerHeight + 120), right: Math.round(innerWidth + p.left - 2 * x), bottom: 120, left: p.left, gap: Math.max(100, end - x - 90) }; // in a low window lower, so that the plate over the globe stays clear of the switch
 };
 const free = (way: boolean): Pads => {
-  const tv = $('tv').getBoundingClientRect();
   if (side.matches) return { top: 130, right: isPlaying() ? 0 : 60, bottom: 0, left: 420 };
-  if (!wide.matches) return onPhone(tv, way);
-  const left = (innerWidth < 1181 ? 366 : 410) + (isOpen() ? 40 : 0);
+  if (!wide.matches) return onPhone(way);
+  const tv = sideBox(), left = (innerWidth < 1181 ? 366 : 410) + (isOpen() ? 40 : 0);
   // a narrow window: there is more room above the stream than beside it
-  if (tv.height > 200 && tv.left - left < 236 && tv.top > 380) return { top: 70, right: 30, bottom: innerHeight - tv.top, left };
-  // Yura stands left of the stream when it would hide him
-  const hides = tv.height > 200 && tv.top < innerHeight / 2 + 60;
-  return { top: 60, right: hides ? Math.max(90, Math.min(innerWidth - left - 200, innerWidth - 2 * (tv.left - 135) + left)) : 90, bottom: 120, left };
+  if (tv && tv.left - left < 236 && tv.top > 380) return { top: Math.max(70, 628 - tv.top), right: 30, bottom: innerHeight - tv.top, left };
+  // Yura stands left of the stream when it would hide him, and in a low window low enough for the sign over his head
+  return { top: Math.max(60, 748 - innerHeight), right: tv && tv.top < innerHeight / 2 + 60 ? Math.max(90, Math.min(innerWidth - left - 200, innerWidth - 2 * (tv.left - 135) + left)) : 90, bottom: 120, left };
 };
 /** the whole route goes beside the stream, not under it: Kyiv would be hidden */
 const whole = (ms?: number) => { stopTour(); return view?.whole(ms, () => {
-  const p = pads(true), tv = $('tv').getBoundingClientRect();
-  return wide.matches && tv.height > 200 && p.bottom <= 120 ? { ...p, right: Math.max(90, Math.min(innerWidth - p.left - 260, innerWidth - tv.left + 6)) } : p;
+  const p = pads(true), tv = sideBox();
+  return wide.matches && tv && p.bottom <= 120 ? { ...p, right: Math.max(90, Math.min(innerWidth - p.left - 260, innerWidth - tv.left + 6)) } : p;
 }); };
 const toYura = (ms = 1500) => { stopTour(); if (view && hasPos()) view.fly(pos(), Math.max(9, view.map.getZoom() < 6 ? START_ZOOM() : view.map.getZoom()), PITCH(), view.map.getBearing(), ms); };
 
@@ -158,7 +159,7 @@ function temperatures(): void {
 function withoutMap(): void {
   flat = true; document.body.classList.add('no-gl');
   const p = h('<p class="flat">Цей браузер не показує 3D-карту: для неї потрібен WebGL 2. Цифри, прогноз та ефір працюють. <a target="_blank" rel="noopener">Де Юра на OpenStreetMap</a></p>');
-  const him = h('<img class="flat-yura" alt="">') as HTMLImageElement, SAYS = { 'car-34': 'Юра їде в машині', 'yura-rest': 'Юра сидить за столиком з кавою', 'yura-hitch': 'Юра з рюкзаком і картонкою «E4 NORR» ловить машину', 'yura-stand': 'Юра з рюкзаком' };
+  const him = h('<img class="flat-yura" alt="">') as HTMLImageElement, SAYS = { 'car-34': 'Юра їде в машині', 'yura-flat': 'Юра сидить за ноутбуком у квартирі', 'yura-rest': 'Юра сидить за столиком з кавою', 'yura-hitch': 'Юра з рюкзаком і картонкою «E4 NORR» ловить машину', 'yura-stand': 'Юра з рюкзаком' };
   const go = () => {
     const [a, b] = pos(), n = picture(scene(), standing()); p.querySelector('a')!.href = `https://www.openstreetmap.org/?mlat=${a.toFixed(4)}&mlon=${b.toFixed(4)}#map=10/${a.toFixed(4)}/${b.toFixed(4)}`;
     if (him.alt !== SAYS[n]) { him.src = `/img/${n}.webp`; him.alt = SAYS[n]; }
@@ -205,7 +206,7 @@ function wire(v: LiveMap, mark: YuraMarker, Flight: typeof Tour): void {
   on(['temps', 'fix'], temperatures);
   lines(); way(); his(); checkpoints(); temperatures(); // what is known already
   toolsFor(v);
-  const room = (): [number, number] => { const tv = $('tv').getBoundingClientRect(), l = v.pads.left ?? 0; return [l < 200 ? 0 : l, wide.matches ? (tv.height > 200 && (v.pads.bottom ?? 0) <= 120 ? tv.left : innerWidth) : $('tools').getBoundingClientRect().left || innerWidth]; };
+  const room = (): [number, number] => { const l = v.pads.left ?? 0; return [l < 200 ? 0 : l, wide.matches ? (((v.pads.bottom ?? 0) <= 120 && sideBox()?.left) || innerWidth) : $('tools').getBoundingClientRect().left || innerWidth]; };
   let kept = false; initGoal(v, (go, turn) => { const tour = new Flight(v, mark, { go, turn, room }); if (import.meta.env.DEV) Object.assign(window, { tour }); return tour; }, {
     before() { if (replaying()) stopReplay(); if (isNear()) void tab(false); if (!wide.matches) setOpen(false); }, asked() { kept = live.st.follow; setFollow(false); },
     changed: say, strip: goOn, pads: () => v.pads, after() { if (kept) setFollow(true); say(); toYura(calm.matches ? 0 : 2200); },
@@ -229,15 +230,21 @@ $('seg').innerHTML = `<i></i><button type="button" role="tab" aria-selected="tru
 const seg = () => { const b = $('seg').querySelector<HTMLElement>('[aria-selected=true]')!, i = $('seg').querySelector('i')!; i.style.width = b.offsetWidth + 'px'; i.style.transform = `translateX(${b.offsetLeft}px)`; };
 seg(); void document.fonts.ready.then(seg);
 // next to Yura the free place is between the panel and the live screen
+let glide = 0, right = 0, gliding = false; const aside = (): number => { const q = sideBox(); return q ? innerWidth - q.left : 40; };
 nearPads((out) => {
-  const p = pads(true), tv = $('tv').getBoundingClientRect(); if (wide.matches && p.bottom > 120) return p;
+  const p = pads(true); if (wide.matches && p.bottom > 120) return p; if (!gliding) right = aside();
   const bottom = wide.matches ? 40 : p.bottom + (side.matches ? 0 : 62); // on a phone the two buttons lie above the sheet
   // his hat is about a quarter down the free part of the screen: on a short phone he steps down until the note does not cover it
   const note = wide.matches || side.matches ? 0 : document.querySelector('.near-note')?.getBoundingClientRect().bottom ?? 0, end = innerHeight - bottom;
   // in front of the house he sits in: the sign over it hangs below the stream, the house below the sign
-  const sign = out && note ? Math.min(end - 90, Math.max(note, tv.bottom) + 8 + (document.querySelector<HTMLElement>('.near-house')?.offsetHeight || 49)) : 0;
-  return { left: p.left, right: wide.matches ? (tv.height > 200 ? innerWidth - tv.left : 40) : 0, top: note ? Math.max(0, sign || (note + 8 - 0.265 * end) / 0.735) : 0, bottom };
+  const sign = out && note ? Math.min(end - 90, Math.max(note, sideBox()?.bottom ?? 0) + 8 + (document.querySelector<HTMLElement>('.near-house')?.offsetHeight || 49)) : 0;
+  return { left: p.left, right: wide.matches ? right : 0, top: note ? Math.max(0, sign || (note + 8 - 0.265 * end) / 0.735) : 0, bottom };
 });
+/** The column slides and the scene moves over with it. */
+function glideNear(): void {
+  cancelAnimationFrame(glide); if (!isNear() || !wide.matches || calm.matches || bare) { gliding = false; fitNear(); return; }
+  const from = right, to = aside(), t0 = performance.now(), step = (): void => { const t = Math.min(1, (performance.now() - t0) / 320); gliding = t < 1; right = to + (from - to) * (1 - t) ** 3; fitNear(); if (gliding) glide = requestAnimationFrame(step); }; gliding = true; step();
+}
 onNearInk(ink);
 /** The map and the scene are one flight: how close the map comes before the scene takes over, and how it stood before that. */
 const DOWN = { zoom: 16.4, pitch: 60 }; let before: { zoom: number; pitch: number; bearing: number } | null = null, covered = false;
@@ -299,7 +306,8 @@ const bringChat = async (): Promise<void> => { if (talking || obs != null) retur
 const toggleChat = (): void => { if (talks) talks.toggleChat(); else void bringChat().then(() => { if (!root.hasAttribute('data-chat')) talks?.toggleChat(true); }); };
 onChat(toggleChat);
 on('stream', () => { if (!intro && obs == null) { updateTv(); chatNow(); } });
-onTv(() => { root.dataset.tv = isPlaying() ? 'play' : ''; view?.setPads(pads()); talks?.chatNow(); });
+onTv(() => { root.dataset.tv = isPlaying() ? 'play' : ''; view?.setPads(pads()); talks?.chatNow(); glideNear(); });
+onSide((rest) => { view?.setPads(pads()); if (rest) { yura?.update(); return; } glideNear(); if (wide.matches && !sideOff()) void bringChat(); });
 on('tick', () => { updateBoard(); updateSign(); say(); updateMore(); });
 on(['fix', 'road', 'track', 'weather', 'stream'], () => updateMore());
 setInterval(light, 60e3);
@@ -329,7 +337,7 @@ async function open(): Promise<void> {
     const base = localStorage.getItem('yuraBase'); if (base === 'sat' || base === 'osm') view.setBase(base);
   } catch (e) {
     if (!view && !(e instanceof GPUInitializationError)) throw e;
-    if (!view) { withoutMap(); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); letPlay(); return; }
+    if (!view) { withoutMap(); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); if (obs == null) updateTv(); return; }
   }
   const v = view, quick = calm.matches || params.has('quick'); v.rest(covered);
   yura = new YuraMarker(v); ghost = new Ghost(v);
@@ -355,7 +363,7 @@ async function arrive(v: LiveMap, here: boolean, quick: boolean): Promise<void> 
   if (!thrifty()) { v.showHills(); await v.still(5000); }
   await spare(); await bringFigure(); if (!saver) { await spare(); await v.showReal(); }
   await spare(3000); await v.readyBelow();
-  if (!small) { await spare(2500); letPlay(); if (wide.matches) void bringChat(); }
+  if (!small && wide.matches) { await spare(2500); if (!sideOff()) void bringChat(); }
   await spare(2500); void bringCams(v).catch((e) => { console.warn(e); });
 }
 /** A computer that can do it: from space down to where he is. */
@@ -389,8 +397,7 @@ async function fly(v: LiveMap, quick: boolean): Promise<void> {
   await v.still(3500); calmed();
   v.busy = false; v.syncTerrain(); void v.showReal();
   void him.then(() => spare(3000)).then(() => v.readyBelow()).then(() => spare(2500)).then(() => bringCams(v)).catch((e) => { console.warn(e); });
-  letPlay(); // the player starts only when it is visible, otherwise Twitch refuses to autoplay
-  await spare(2500); void bringChat();
+  await spare(2500); if (!sideOff()) void bringChat();
 }
-void open().catch((e) => { console.error(e); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); letPlay(); });
+void open().catch((e) => { console.error(e); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); if (obs == null) updateTv(); });
 watchVersion();

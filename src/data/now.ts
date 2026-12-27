@@ -8,8 +8,12 @@ export interface Now {
   /** when his phone reported this point, unix ms */
   at: number;
   kmh: number | null; heading: number | null; alt: number | null; car: boolean;
+  /** his phone lies still */
+  still?: boolean;
   /** he hides his location: the point is the last recorded one */
   hidden: boolean;
+  /** the tracker has not answered: hidden is only the careful guess, ask again soon */
+  silent?: boolean;
   /** since when he has been within 100 m of it, unix ms */
   since: number;
   place: Place | null; land: string | null;

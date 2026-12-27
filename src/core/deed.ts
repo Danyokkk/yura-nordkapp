@@ -1,5 +1,5 @@
 // Words for where he is and what he does. Only what his phone, the map or his stream shows, and «схоже» where it is not certain.
-// Never told: that he sleeps, whose home it is, and the name of the hotel.
+// Never told: that he sleeps, whose home it is, the name of the hotel and what stands around a flat.
 import type { Scene } from './doing.ts';
 import type { Kind, Spot } from './where.ts';
 import { span } from './format.ts';
@@ -7,11 +7,11 @@ import { span } from './format.ts';
 /** inside; with a name: [before it, whether the name follows] */
 const IN: Record<Kind, [string, string]> = {
   fuel: ['на заправці', 'на заправці'], burger: ['у фастфуді', 'у'], cafe: ['у кафе', 'у закладі'], shop: ['у магазині', 'у магазині'], hotel: ['у готелі', ''], station: ['на вокзалі', ''],
-  stop: ['на зупинці', 'на зупинці'], border: ['на кордоні', ''], wc: ['біля вбиральні', ''], sight: ['поруч', 'біля'],
+  stop: ['на зупинці', 'на зупинці'], border: ['на кордоні', ''], wc: ['біля вбиральні', ''], sight: ['поруч', 'біля'], flat: ['у квартирі', ''],
 };
 const BY: Record<Kind, [string, string]> = {
   fuel: ['біля заправки', 'біля заправки'], burger: ['біля фастфуду', 'біля'], cafe: ['біля кафе', 'біля закладу'], shop: ['біля магазину', 'біля магазину'], hotel: ['біля готелю', ''], station: ['біля вокзалу', ''],
-  stop: ['на зупинці', 'на зупинці'], border: ['на кордоні', ''], wc: ['біля вбиральні', ''], sight: ['поруч', 'біля'],
+  stop: ['на зупинці', 'на зупинці'], border: ['на кордоні', ''], wc: ['біля вбиральні', ''], sight: ['поруч', 'біля'], flat: ['у квартирі', ''],
 };
 /** a name when it fits a sentence */
 export const nameOf = (s: Spot, max = 20): string | null => { const n = s.name?.replace(/'/g, '’').trim(); return n && n.length <= max ? n.replace(/ /g, '\u00a0') : null; };
@@ -19,7 +19,7 @@ const say = (t: Record<Kind, [string, string]>, s: Spot, max?: number): string =
 export const at = (s: Spot, max?: number): string => say(IN, s, max);
 export const beside = (s: Spot, max?: number): string => say(BY, s, max);
 /** «Max, McDonald’s або Circle K»; a place without a usable name goes by its kind */
-const WHAT: Record<Kind, string> = { fuel: 'заправка', burger: 'фастфуд', cafe: 'кафе', shop: 'магазин', hotel: 'готель', station: 'вокзал', stop: 'зупинка', border: 'кордон', wc: 'вбиральня', sight: 'пам’ятка' };
+const WHAT: Record<Kind, string> = { fuel: 'заправка', burger: 'фастфуд', cafe: 'кафе', shop: 'магазин', hotel: 'готель', station: 'вокзал', stop: 'зупинка', border: 'кордон', wc: 'вбиральня', sight: 'пам’ятка', flat: 'квартира' };
 export const kindName = (k: Kind): string => WHAT[k];
 export const list = (l: Spot[], max?: number): string => { const w = [...new Set(l.map((s) => (s.kind === 'hotel' ? null : nameOf(s, max)) ?? WHAT[s.kind]))]; return w.length < 2 ? w.join('') : `${w.slice(0, -1).join(', ')} або ${w[w.length - 1]}`; };
 /** «біля Max, McDonald’s або Circle K»: only when every one of them has a name, otherwise the likeliest alone */
@@ -35,11 +35,11 @@ export function deed(s: Scene): string {
   if (s.doing === 'stand') return s.act === 'waiting' ? `чекає на машину${near ? ' ' + near : ''}` : near ? `${/^на /.test(near) ? 'стоїть' : 'зупинився'} ${near}` : s.by === 'stream' ? 'зараз надворі' : 'стоїть';
   if (s.act === 'wc') return 'відійшов до вбиральні';
   if (s.act === 'bath') return 'пішов у душ';
-  if (s.by === 'map' && s.spot?.kind !== 'hotel' && s.spot?.kind !== 'station') return 'зупинився ' + near;
+  if (s.by === 'map' && s.spot?.kind !== 'hotel' && s.spot?.kind !== 'station' && s.spot?.kind !== 'flat') return 'зупинився ' + near;
   const does = s.act === 'laptop' ? IS.laptop : '', open = s.sure === 'open' && s.among.length > 1;
   if (!s.spot || s.room === 'other_indoor') return does ? does + ' у теплі' : 'сидить у теплі';
   if (open) return `${does || 'сидить'} у теплі ${near}`;
-  return s.sure === 'yes' ? `${does || 'зараз'} ${at(s.spot)}` : does ? `${does}, схоже, ${at(s.spot)}` : `, схоже, ${at(s.spot)}`;
+  return s.sure === 'yes' ? `${does || (s.spot.kind === 'flat' ? 'відпочиває' : 'зараз')} ${at(s.spot)}` : does ? `${does}, схоже, ${at(s.spot)}` : `, схоже, ${at(s.spot)}`;
 }
 /** «Юра зараз у McDonald’s», «Юра, схоже, у McDonald’s» */
 export function about(s: Scene): string {

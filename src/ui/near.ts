@@ -42,7 +42,7 @@ const box = $('world');
 const ui = h('<div class="near-ui" hidden></div>'); document.querySelector('.scrim')!.after(ui);
 
 /** what is real in this picture and what is drawn */
-const INDOORS = { station: 'Погода, світло й годинник справжні, кімната і їжа домальовані.', burger: 'Погода й світло справжні, заклад і їжа домальовані.', hotel: 'Погода й світло справжні, кімната домальована.', wc: 'Юра відійшов, його речі чекають під дверима. Кімната домальована.' };
+const INDOORS = { station: 'Погода, світло й годинник справжні, кімната і їжа домальовані.', burger: 'Погода й світло справжні, заклад і їжа домальовані.', hotel: 'Погода й світло справжні, кімната домальована.', flat: 'Погода й світло справжні, квартира домальована.', wc: 'Юра відійшов, його речі чекають під дверима. Кімната домальована.' };
 const note = (c: Cond, indoor: boolean): void => {
   const { goal } = c, room = indoor ? roomOf(c) : null, p = ui.querySelector('.near-note span'); ui.toggleAttribute('data-away', room === 'wc'); if (!p) return; const real = !goal && !room && !!world?.there; ui.toggleAttribute('data-real', real);
   const guess = real ? world!.guess : ''; put(p, guess === 'tunnel' ? 'Юра в тунелі, там GPS не працює. Тут видно дорогу перед в’їздом.' : guess ? 'Телефон Юри мовчить, тож де машина зараз, показано приблизно. Дорога, рельєф і будинки справжні.' : real ? 'Дорога, рельєф, будинки й погода справжні, дерева та фасади домальовані.' : goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? (c.fuel && room === 'station' ? 'Погода, світло й годинник справжні, заправка і їжа домальовані.' : INDOORS[room]) : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');

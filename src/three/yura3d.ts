@@ -1,5 +1,5 @@
 // Yura himself: poses blended by what he is really doing, blinking, looking at you or at a passing car, waving when tapped.
-import { AnimationMixer, BufferAttribute, CanvasTexture, Group, LoopOnce, LoopRepeat, Matrix4, Mesh, Quaternion, SRGBColorSpace, Vector3, type AnimationAction, type Bone, type MeshStandardMaterial, type Object3D, type SkinnedMesh, type Texture } from 'three';
+import { AnimationMixer, BufferAttribute, CanvasTexture, Group, LatheGeometry, LoopOnce, LoopRepeat, Matrix4, Mesh, MeshStandardMaterial, Quaternion, SRGBColorSpace, TorusGeometry, Vector2, Vector3, type AnimationAction, type Bone, type BufferGeometry, type Object3D, type SkinnedMesh, type Texture } from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { Ahead } from '../ui/ahead.ts';
 import { hitches } from '../core/doing.ts';
@@ -124,6 +124,7 @@ export class Yura3D {
     this.food = get('Food'); this.drink = get('Cup'); this.tray = t.getObjectByName('Tray') ?? null; o.add(this.food, this.drink);
     // while he types the cup stands beside the laptop: movements that do not touch it leave it there
     { const q = g.animations.find((c) => c.name === 'rest')?.tracks.find((x) => x.name === 'Cup.quaternion')?.values; if (q) this.drink.quaternion.set(q[0], q[1], q[2], q[3]); this.drink.position.set(-0.27, 0.804, 0.6); }
+    this.ware(t.getObjectByName('Small') as Mesh | undefined);
     this.pump = get('Pump'); this.pump.removeFromParent();
     // the backpack stands on the floor with the cardboard leaning on it
     const pack = this.pack as Mesh | null, own = this.rest.get('pack');
@@ -133,6 +134,16 @@ export class Yura3D {
     for (const c of g.animations) this.acts.set(c.name, this.mixer!.clipAction(c));
     if (this.lamp) this.light(this.lamp);
     if (SEATED.has(this.want)) { this.now = null; this.pose(this.want, true); } else this.dress(this.now ?? 'idle');
+  }
+  /** At home a mug and a plate stand on the table in place of the paper cup and the napkin. */
+  private mug: Object3D | null = null; private plate: Object3D | null = null; private small: { g: BufferGeometry; phone: number } | null = null;
+  private ware(small?: Mesh): void {
+    const clay = new MeshStandardMaterial({ vertexColors: true, roughness: 0.32 }), glaze = [0.74, 0.69, 0.59], raw = [0.17, 0.115, 0.08], rim = [0.42, 0.29, 0.18], brew = [0.02, 0.008, 0.0035], paint = (g: BufferGeometry, of: (i: number) => number[]) => { const k = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < k.length / 3; i++) k.set(of(i), i * 3); g.setAttribute('color', new BufferAttribute(k, 3)); const m = new Mesh(g, clay); m.castShadow = m.receiveShadow = true; return m; };
+    const turn = (rows: [number, number, number[]][]) => paint(new LatheGeometry(rows.map(([x, y]) => new Vector2(x, y)), 36), (i) => rows[i % rows.length][2]);
+    const mug = (this.mug = turn([[0, 0, raw], [0.031, 0, raw], [0.0355, 0.003, raw], [0.0388, 0.012, raw], [0.04, 0.024, raw], [0.04, 0.024, glaze], [0.0405, 0.06, glaze], [0.0402, 0.088, glaze], [0.0396, 0.0925, rim], [0.038, 0.094, rim], [0.0366, 0.0925, rim], [0.036, 0.088, glaze], [0.0358, 0.074, glaze], [0.0358, 0.074, brew], [0, 0.074, brew]]));
+    mug.add(paint(new TorusGeometry(0.0235, 0.0052, 8, 18, Math.PI).rotateZ(-Math.PI / 2).scale(1, 1.2, 1).translate(0.0385, 0.053, 0), () => glaze)); mug.position.y = 0.062; mug.rotation.set(Math.PI, 2.2, 0); this.drink!.add(mug); // the cup is modelled upside down
+    const plate = (this.plate = turn([[0, 0, raw], [0.046, 0, raw], [0.05, 0.0015, raw], [0.05, 0.0015, glaze], [0.083, 0.0125, glaze], [0.0845, 0.0138, rim], [0.0835, 0.015, rim], [0.052, 0.0062, glaze], [0.046, 0.005, glaze], [0, 0.005, glaze]])); plate.position.set(0.165, 0.742, -0.735); this.table!.add(plate);
+    if (small?.geometry.index) { const g = small.geometry, P = g.attributes.position, ix = g.index!, a: number[] = [], b: number[] = []; for (let i = 0; i < ix.count; i += 3) (P.getX(ix.getX(i)) < 0 ? a : b).push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)); g.setIndex([...a, ...b]); this.small = { g, phone: a.length }; } // his phone and the napkin are one piece
   }
   /** His laptop comes only when he works on it. */
   open(): Promise<void> {
@@ -166,9 +177,10 @@ export class Yura3D {
     if (this.pack) this.pack.visible = p !== 'sit' && !sits; // in the car it lies in the boot, at the table it stands on the floor
     if (this.outfit) this.outfit.m.geometry.setDrawRange(0, sits ? this.outfit.bare : this.outfit.all);
     const types = p === 'type' && !!this.mac; for (const m of this.bare) m.visible = sits && !types; for (const m of this.keys) m.visible = types; if (this.mac) this.mac.visible = types;
-    const away = sits && this.where === 'wc', meal = this.where === 'burger' && !!this.fast; if (this.body) this.body.visible = !away;
-    if (this.table) for (const o of this.table.children) if (o !== this.bag) o.visible = !away && (o === this.tray ? !types && (this.where !== 'hotel' || p === 'eat') : o === this.fast ? meal : o.name === 'Bun' || o.name === 'Small' ? !meal : true);
+    const away = sits && this.where === 'wc', home = this.where === 'flat', meal = this.where === 'burger' && !!this.fast; if (this.body) this.body.visible = !away;
+    if (this.table) for (const o of this.table.children) if (o !== this.bag) o.visible = !away && (o === this.tray ? !types && !home && (this.where !== 'hotel' || p === 'eat') : o === this.plate ? home : o === this.fast ? meal : o.name === 'Bun' || o.name === 'Small' ? !meal : true);
     for (const o of this.hot) o.visible = !meal; if (this.wrap) this.wrap.visible = meal;
+    if (this.drink) for (const o of this.drink.children) o.visible = (o === this.mug) === home; this.small?.g.setDrawRange(0, home ? this.small.phone : Infinity);
     if (this.table) this.table.visible = sits; if (this.food) this.food.visible = p === 'eat' && sits; if (this.drink) this.drink.visible = sits;
   }
   /** Light of a room for him and his table; null: the light of the sky. */

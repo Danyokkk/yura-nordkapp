@@ -8,7 +8,7 @@ import { between } from '../data/api.ts';
 import { doing, hasPos, heading, isFresh, live, pos, scene, standing } from '../live.ts';
 import type { LiveMap } from '../map/map.ts';
 import { shown } from '../core/show.ts';
-import { calm, h, put } from './dom.ts';
+import { calm, h, put, wide } from './dom.ts';
 import { openWhy, service, signOf } from './why.ts';
 
 export class YuraMarker {
@@ -40,7 +40,7 @@ export class YuraMarker {
     this.el.removeAttribute('data-short');
     const tag = this.el.querySelector<HTMLElement>('.tag')!, full = tag.offsetWidth, name = (tag.firstElementChild as HTMLElement).offsetWidth, { x, y } = this.view.map.project([this.at[1], this.at[0]]);
     let l = 6, r = innerWidth - 6;
-    for (const s of ['.gantry', '#tv', '#tools', '.seg']) {
+    for (const s of ['.gantry', '#tv', '.side-tab', '#tools', '.seg', ...(wide.matches ? ['.chat'] : [])]) {
       const q = document.querySelector(s)?.getBoundingClientRect(); if (!q?.width || y < q.top - 20 || y > q.bottom + 20) continue;
       if (q.left + q.right < x * 2) l = Math.max(l, q.right + 6); else r = Math.min(r, q.left - 6);
     }

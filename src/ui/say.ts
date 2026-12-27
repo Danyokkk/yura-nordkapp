@@ -4,7 +4,7 @@ import { about, around } from '../core/deed.ts';
 import { ago, fmtDateLong, fmtTime, km, span, spanLong } from '../core/format.ts';
 import { finishAt, hasPos, isFresh, live, numbers, scene, standing } from '../live.ts';
 
-const KIND = { city: 'міста', town: 'міста', village: 'селища' } as const;
+const KIND = { city: 'міста', town: 'міста', village: 'селища' } as const, INSIDE = { city: 'місті', town: 'місті', village: 'селищі' } as const;
 
 /** «біля міста Сундсвалль», «неподалік міста Умео» */
 export function near(): string {
@@ -23,10 +23,11 @@ function words(now: number): string {
   if (!hasPos()) return 'Юра їде автостопом із Києва на Нордкап: 7 країн, 14 днів, без грошей';
   const land = live.land, where = land ? ' ' + land.where : '', by = near();
   const is = scene(now), tail = [by, live.place?.road && is.doing === 'car' ? `трасою\u00a0${live.place.road.replace(' ', '\u00a0')}` : ''].filter(Boolean).join(', ');
+  const p = live.place, home = is.room === 'flat' && p && p.km < (p.kind === 'city' ? 6 : 2) ? ` в ${INSIDE[p.kind]} ${p.name}` : ''; // a flat is in a town, not next to it
   /** «…біля заправки, неподалік міста Лулео у Швеції» */
-  const town = (t: string): string => `${t}${by ? ', ' + (/біля/.test(t) ? by.replace(/^біля/, 'неподалік') : by) : ''}${where}`;
+  const town = (t: string): string => home ? `${t}${home}${where}` : `${t}${by ? ', ' + (/біля/.test(t) ? by.replace(/^біля/, 'неподалік') : by) : ''}${where}`;
   if (!isFresh(now)) {
-    const t = now - live.seen, near = is.by === 'map' ? around(is) : '';
+    const t = now - live.seen, near = is.by === 'map' ? around(is) : ''; if (is.room === 'flat' && !is.late) return town(about(is)); // indoors the phone is silent, and that is no news
     if (is.by === 'stream') return is.spot ? town(about(is)) : `${about(is)}. Остання точка${where}${by ? ', ' + by : ''}`;
     if (near) return `${town(`Востаннє Юру бачили ${near}`)}, ${ago(t)}`;
     return `Востаннє Юру бачили${is.doing === 'car' ? ' в\u00a0машині' : ''}${where}${by ? ', ' + by : ''}${t > 36e5 * 48 ? '' : ', ' + ago(t)}`;
@@ -51,5 +52,5 @@ export function status(now = Date.now()): { conn: string; text: string } {
   const is = scene(now), seen = is.by !== 'stream' ? '' : is.chat ? 'так кажуть у чаті' : `видно в ефірі о\u00a0${fmtTime(is.at)}`;
   if (!isFresh(now)) return { conn: 'stale', text: seen ? `${seen[0].toUpperCase()}${seen.slice(1)}, GPS мовчить ${span(now - live.seen)}` : is.by === 'map' ? `GPS мовчить ${span(now - live.seen)}, показано останнє місце` : `Точок немає або GPS вимкнено, остання ${t}` };
   const s = Math.round((now - live.seen) / 1000), still = standing(now);
-  return { conn: 'live', text: `Наживо, оновлено ${s < 3 ? 'щойно' : s + ' с тому'}${seen ? ', ' + seen : is.by === 'map' && still < 24 * 36e5 ? `, стоїть ${span(still)}` : ''}` };
+  return { conn: 'live', text: `Наживо, оновлено ${s < 3 ? 'щойно' : s + ' с тому'}${seen ? ', ' + seen : is.by === 'map' && still < 24 * 36e5 ? `, ${is.room === 'flat' ? 'на місці' : 'стоїть'} ${span(still)}` : ''}` };
 }

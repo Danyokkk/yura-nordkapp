@@ -1,4 +1,5 @@
 import { PULL_KEY } from '../core/config.ts';
+import { leftover, type Report } from '../core/pace.ts';
 
 // rtirl keeps the public location in a Firebase database. The same public pull key works over plain server-sent events,
 // so no 250 KB client library is needed and the browser reconnects by itself. rtirl.com/api/pull is the second, independent way.
@@ -13,6 +14,8 @@ export interface RawPoint {
   gpsKmh: number | null; heading: number | null; alt: number | null; steps: number | null;
   /** the phone feels that it is in a vehicle. Alone this means little, right after a drive it means a red light or a jam */
   car: boolean;
+  /** the phone lies still; while it does, small jumps of the position are no way */
+  still?: boolean;
 }
 export type TrackerEvent = { type: 'point'; raw: RawPoint } | { type: 'hidden' } | { type: 'error' };
 
@@ -30,31 +33,37 @@ export function applyEvent(data: any, path: string, value: any, patch: boolean):
   return root;
 }
 
-export function toEvent(d: any, now = Date.now()): TrackerEvent {
-  const loc = d?.location;
+/** before: the report before this one */
+export function toEvent(d: any, now = Date.now(), before?: Report | null): TrackerEvent {
+  const loc = d?.location, old = !!d && leftover(d, before);
   if (!loc || !num(loc.latitude) || !num(loc.longitude)) return { type: 'hidden' };
   return {
     type: 'point',
     raw: {
       lat: loc.latitude, lon: loc.longitude,
       at: num(d.reportedAt) ? Math.min(d.reportedAt, now) : now,
-      gpsKmh: num(d.speed) && d.speed >= 0 ? d.speed * 3.6 : null,
-      heading: num(d.heading) && d.heading >= 0 ? d.heading : null,
+      gpsKmh: num(d.speed) && d.speed >= 0 && !old ? d.speed * 3.6 : null,
+      heading: num(d.heading) && d.heading >= 0 && !old ? d.heading : null,
       alt: num(d.altitude?.EGM96) ? d.altitude.EGM96 : null,
       steps: num(d.pedometerSteps) ? d.pedometerSteps : null,
-      car: d.activity === 'inVehicle',
+      car: d.activity === 'inVehicle', still: d.activity === 'still',
     },
   };
+}
+/** Reads one report after the other; the same one may come several times. */
+export function reader(): (d: any, now?: number) => TrackerEvent {
+  let cur: any = null, old: any = null;
+  return (d, now = Date.now()) => { if (d?.reportedAt !== cur?.reportedAt) { old = cur; cur = d; } return toEvent(d, now, old); };
 }
 
 export function connectTracker(on: (e: TrackerEvent) => void): { refresh(): void; close(): void } {
   let es: EventSource | null = null, data: any = null, was: unknown = Symbol(), lastMsg = 0, closed = false;
-  let retry = 0, poll = 0;
+  let retry = 0, poll = 0; const read = reader();
 
   const emit = () => {
     if (data && data.reportedAt === was) return; // steps or heartbeat without a new point
     was = data?.reportedAt;
-    on(toEvent(data));
+    on(read(data));
   };
   const pull = () =>
     fetch(PULL, { cache: 'no-store' })

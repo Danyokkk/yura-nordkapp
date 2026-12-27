@@ -8,9 +8,9 @@ import { shown } from '../core/show.ts';
 import { zoneShift } from '../core/format.ts';
 import { doing, heading, live, numbers, pos, scene, standing, type Doing, type Scene } from '../live.ts';
 
-export type Kind = 'station' | 'burger' | 'hotel' | 'wc';
+export type Kind = 'station' | 'burger' | 'hotel' | 'flat' | 'wc';
 /** which room shows where he is: shops, cafés and waiting halls have the one of the station, without its pumps; of a restroom one sees the door */
-export const roomOf = (c: Pick<Cond, 'act' | 'room'>): Kind => (c.act === 'wc' || c.act === 'bath' ? 'wc' : c.room === 'burger' ? 'burger' : c.room === 'hotel' ? 'hotel' : 'station');
+export const roomOf = (c: Pick<Cond, 'act' | 'room'>): Kind => (c.act === 'wc' || c.act === 'bath' ? 'wc' : c.room === 'burger' ? 'burger' : c.room === 'hotel' || c.room === 'flat' ? c.room : 'station');
 export interface Cond {
   t: number; lat: number; lon: number;
   /** when his phone told this place, unix ms; the address of the map tiles, when the server has said it */
@@ -63,7 +63,7 @@ const q = new URLSearchParams(location.search);
 const sim = Object.fromEntries((q.get('sim') ?? '').split(',').filter(Boolean).map((x) => x.split(':'))) as Record<string, string>;
 if (import.meta.env.DEV) Object.assign(window, { sim });
 
-/** places with food: he eats for twenty minutes, then rests for forty. That is drawn, no words say it */
+/** places with food: he eats for twenty minutes, then rests for forty; in a flat he sits at his computer. That is drawn, no words say it */
 const FOOD: ReadonlySet<Room | null> = new Set<Room | null>(['gas_station', 'burger', 'cafe']), eats = (still: number): boolean => Math.floor(still / 12e5) % 3 === 0;
 
 export function cond(now = Date.now()): Cond {
@@ -84,7 +84,7 @@ export function cond(now = Date.now()): Cond {
     load: Math.max(goal ? 0.45 : 0, +(sim.load ?? live.load ?? ((w?.temp ?? -2) < -1 && (w?.snowDepth ?? 0.2) > 0.1 ? 0.7 : 0.1))),
     oval: live.kp == null && !sim.kp ? null : (66.5 - 2 * kp - geomagLat(lat, lon)) * 111, kp,
     doing: goal ? 'stand' : act, goal, spruce: goal ? 0 : fade(67.4, 69.5, lat), birch: goal ? 0 : fade(69.8, 70.7, lat), speed: fore ? (fore === 'car' ? 85 : 5) : +(sim.v ?? live.speed ?? (act === 'car' ? live.ride.kmh : 0)), still, road: live.place?.road ?? null,
-    act: (sim.act as Act) ?? seen.act ?? (act === 'rest' && FOOD.has(room) && eats(still) ? 'eating' : null), by: (sim.by as Scene['by']) ?? (sim.do ? (sim.do === 'rest' ? 'stream' : 'phone') : seen.by), over: seen.over, room: act === 'rest' ? room : null, fuel: act === 'rest' && room === 'gas_station', spot: sim.spot ?? (seen.spot?.kind === 'hotel' ? null : seen.spot?.name) ?? null, door: sim.lat ? null : seen.spot?.at ?? null,
+    act: (sim.act as Act) ?? seen.act ?? (act !== 'rest' ? null : room === 'flat' ? 'laptop' : FOOD.has(room) && eats(still) ? 'eating' : null), by: (sim.by as Scene['by']) ?? (sim.do ? (sim.do === 'rest' ? 'stream' : 'phone') : seen.by), over: seen.over, room: act === 'rest' ? room : null, fuel: act === 'rest' && room === 'gas_station', spot: sim.spot ?? (room === 'hotel' || room === 'flat' ? null : seen.spot?.name) ?? null, door: sim.lat || room === 'flat' ? null : seen.spot?.at ?? null, // nobody is shown which house he lives in
     clock: now + zoneShift(live.land?.tz ?? 'Europe/Kyiv', now), land: sim.land ?? (sim.lat ? '' : live.land?.id ?? ''),
   };
 }

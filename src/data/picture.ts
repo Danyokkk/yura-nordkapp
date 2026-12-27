@@ -49,7 +49,7 @@ export function tell(small: Pixels, fine: Pixels, sun: number): Shot {
   if (standby(fine)) return { inside: null, desk: false, pause: true };
   if (desk(fine) >= 0.75) return { inside: true, desk: true, pause: false };
   const m = measure(small);
-  const room = sun < -4 ? m.mean >= 90 && m.black <= 0.15 : m.mean >= 60 && m.black <= 0.05 && m.blue <= 0.1 && m.warm >= 25, sky = sun >= -4 && m.blue >= 0.15 && m.mean >= 90 && m.warm <= 25;
+  const room = sun < -4 ? (m.mean >= 90 && m.black <= 0.15) || (m.mean >= 60 && m.black <= 0.2 && m.warm >= 25) /* a flat with warm lamps */ : m.mean >= 60 && m.black <= 0.05 && m.blue <= 0.1 && m.warm >= 25, sky = sun >= -4 && m.blue >= 0.15 && m.mean >= 90 && m.warm <= 25;
   return { inside: room ? true : sky ? false : null, desk: false, pause: false };
 }
 /** The preview picture, read. at: when it was taken, unix ms. null: no picture, or a browser that does not show its pixels */

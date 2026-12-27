@@ -24,6 +24,16 @@ export function speedOf(tr: Fix[], p: Fix): number | null {
   return p.at - o.at >= 1e4 ? dist(o.lat, o.lon, p.lat, p.lon) / ((p.at - o.at) / 36e5) : null;
 }
 
+/** One report of his phone, as the service passes it on: metres a second, degrees, what the phone feels. */
+export interface Report { speed?: unknown; heading?: unknown; activity?: unknown; reportedAt?: unknown; location?: { latitude: number; longitude: number } }
+/** Are speed and direction left over from an earlier drive? The service keeps the last ones when the phone sends none, as it does indoors. A phone that lies still has no speed, somebody on foot not that of a car. And no drive gives exactly the same two numbers twice while the position stays behind. */
+export function leftover(d: Report, before?: Report | null): boolean {
+  const v = typeof d.speed === 'number' ? d.speed * 3.6 : 0, a = before?.location, b = d.location; if (v <= 5) return false;
+  if (d.activity === 'still' || ((d.activity === 'walking' || d.activity === 'running') && v > 20)) return true;
+  if (!before || !a || !b || before.speed !== d.speed || typeof d.heading !== 'number' || before.heading !== d.heading) return false;
+  const h = (Number(d.reportedAt) - Number(before.reportedAt)) / 36e5; return h > 0 && dist(a.latitude, a.longitude, b.latitude, b.longitude) < 0.3 * v * h;
+}
+
 export type Mode = 'car' | 'walk';
 /** "car": driving or just drove; "walk": on foot or standing (also when no points came for IDLE_MS). */
 export function mode(kmh: number | null, now: number, lastCar: number, seen: number): Mode {

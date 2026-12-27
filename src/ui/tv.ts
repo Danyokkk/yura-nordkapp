@@ -1,19 +1,13 @@
-// The small live screen. On a computer the muted Twitch player starts by itself while he is live, after the map is done; on a phone the preview opens it.
-// Twitch rules: at least 400x300, visible, nothing on top of it, so all our controls sit in the bar above.
+// The small window of the stream: its newest picture, so that the map stays the main thing. A click opens the Twitch player.
+// Twitch rules: a playing video has at least 400x300, is visible and has nothing on top of it. So all our controls sit in the bar above, and what is put away does not play.
 import { TWITCH } from '../core/config.ts';
-import { small, thrifty } from '../core/device.ts';
 import { km } from '../core/format.ts';
 import { channelUrl, stream, thumb } from '../data/twitch.ts';
 import { $, h, put, wide } from './dom.ts';
 import { icon, twitchMark } from './icons.ts';
+import { onSide, sideOff, syncSide } from './side.ts';
 
-const KEY = 'yuraTv';
-let state: 'off' | 'thumb' | 'play' = 'off', built = '', closed = false;
-try { closed = sessionStorage.getItem(KEY) === 'closed'; } catch { /* private mode */ }
-const save = (v: boolean) => { closed = v; try { sessionStorage.setItem(KEY, v ? 'closed' : 'open'); } catch { /* fine */ } };
-/** the map is done: the player may start */
-let may = false;
-const alone = (): boolean => may && wide.matches && !closed && !small && !thrifty();
+let state: 'off' | 'thumb' | 'play' = 'off', built = '';
 
 const src = (muted: boolean) => `https://player.twitch.tv/?channel=${TWITCH}&parent=${encodeURIComponent(location.hostname)}&muted=${muted}&autoplay=true`;
 export const isPlaying = (): boolean => state === 'play';
@@ -23,18 +17,18 @@ export const onChat = (f: () => void): void => { chat = f; };
 let onChange: () => void = () => {};
 export const onTv = (f: () => void): void => { onChange = f; };
 
-export function openTv(muted = false): void { save(false); state = 'play'; render(muted); }
-export function closeTv(): void { save(true); state = stream.since ? 'thumb' : 'off'; render(); }
+export function openTv(): void { state = 'play'; render(); }
+export function closeTv(): void { state = stream.since ? 'thumb' : 'off'; render(); }
 
 export function updateTv(): void {
-  if (!stream.since) { if (state === 'play' && stream.since === 0) state = 'off'; }
-  else if (state === 'off') state = alone() ? 'play' : 'thumb';
-  render(true);
+  if (!stream.since) { if (stream.since === 0) state = 'off'; }
+  else if (state === 'off') state = 'thumb';
+  render();
 }
-export function letPlay(): void { may = true; if (state === 'thumb' && alone()) state = 'play'; updateTv(); }
+onSide((rest) => { if (stream.since === null) return; if (rest && sideOff() && state === 'play' && wide.matches) closeTv(); else if (!rest) render(); });
 
-function render(muted = true): void {
-  const box = $('tv');
+function render(): void {
+  const box = $('tv'), keys = box.contains(document.activeElement) && !!document.activeElement?.matches(':focus-visible');
   box.toggleAttribute('data-off', state === 'off');
   box.dataset.state = state;
   if (stream.since === null) { box.hidden = true; return; }
@@ -49,21 +43,23 @@ function render(muted = true): void {
       box.querySelector('.tv-stop')?.addEventListener('click', closeTv); box.querySelector('.tv-chat')!.addEventListener('click', () => chat());
       if (state === 'play') {
         const f = document.createElement('iframe');
-        f.allow = 'autoplay; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.title = 'Прямий ефір Юри на Twitch'; f.src = src(muted);
+        f.allow = 'autoplay; fullscreen; picture-in-picture'; f.allowFullscreen = true; f.title = 'Прямий ефір Юри на Twitch'; f.src = src(false);
         const w = h('<div class="tv-wait"></div>'); // the last frame of the stream while the player loads
         w.style.backgroundImage = `url("${thumb()}")`;
         f.addEventListener('load', () => setTimeout(() => { w.style.backgroundImage = 'none'; }, 1500), { once: true });
         w.append(f); box.append(w);
       } else {
-        const b = h<HTMLButtonElement>(`<button type="button" class="tv-screen" aria-label="Дивитися ефір"><span class="tv-play"><span>${icon('play', 20)}Дивитися ефір</span></span></button>`);
-        b.addEventListener('click', () => openTv(false));
+        const b = h<HTMLButtonElement>(`<button type="button" class="tv-screen" aria-label="Дивитися ефір"><span class="tv-play"><span>${icon('play', 18)}</span></span></button>`);
+        b.addEventListener('click', openTv);
         box.append(b);
       }
     }
+    if (keys) box.querySelector<HTMLElement>('.tv-stop, .tv-screen')?.focus({ preventScroll: true }); // the button that was pressed is gone, the keys go on from its successor
     onChange();
   }
+  syncSide();
   put(box.querySelector('.v'), stream.viewers == null ? '' : km(stream.viewers));
   box.querySelector<HTMLElement>('.views')?.toggleAttribute('hidden', stream.viewers == null);
   const s = box.querySelector<HTMLElement>('.tv-screen');
-  if (s) { const u = `url("${thumb()}")`; if (s.style.backgroundImage !== u) s.style.backgroundImage = u; }
+  if (s && !sideOff()) { const u = `url("${thumb()}")`; if (s.style.backgroundImage !== u) s.style.backgroundImage = u; }
 }

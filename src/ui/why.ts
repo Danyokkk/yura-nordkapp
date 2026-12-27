@@ -10,7 +10,7 @@ import { hasPos, isFresh, live, numbers, on, pos, scene, standing, verdict } fro
 import { calm, esc, h } from './dom.ts';
 import { icon } from './icons.ts';
 
-const ICON: Record<Kind, string> = { fuel: 'fuel', burger: 'burger', cafe: 'cup', shop: 'basket', hotel: 'bed', station: 'train', stop: 'bus', border: 'border', wc: 'wc', sight: 'sight' };
+const ICON: Record<Kind, string> = { fuel: 'fuel', burger: 'burger', cafe: 'cup', shop: 'basket', hotel: 'bed', station: 'train', stop: 'bus', border: 'border', wc: 'wc', sight: 'sight', flat: 'home' };
 /** the white square with a black picture, as on the blue signs of the road */
 export const service = (k: Kind, size = 18): string => `<i class="svc-i">${icon(ICON[k], size)}</i>`;
 /** the name on a sign; a hotel has none */
@@ -34,6 +34,7 @@ function phone(now: number, s: Scene): string {
 /** He has arrived and stands at the globe: metres to it. */
 const atGlobe = (now: number, s: Scene): number | null => { const d = numbers(now).finished && hasPos() && s.doing !== 'car' ? dist(...pos(), ...GLOBE) : 9; return d < 1 ? Math.max(10, Math.round(d * 100) * 10) : null; };
 function map(now: number, s: Scene): string {
+  if (s.spot?.kind === 'flat') return s.spot.known ? row('home', 'Автор сторінки', 'yes', 'Повідомив, що Юра винайняв квартиру.') : row('map', 'Карта', 'some', `Остання точка біля житлового будинку, і Юра тут уже ${span(standing(now))}.`);
   const v = verdict(now), end = atGlobe(now, s); if (end && !v?.near.length) return row('map', 'Карта', 'yes', `До глобуса ${end}\u00a0м. Це фініш подорожі.`);
   if (!v) return row('map', 'Карта', 'no', s.doing === 'car' ? 'Поки Юра їде, місця навколо не рахуються.' : 'Поруч немає місць, де зазвичай зупиняються.');
   const t = live.land ? local(now, live.land.tz) : null, globe = end != null && !s.spot /* he stands at the globe, not in one of them */, his = new Set(globe || v.sure === 'no' ? [] : v.among), l = [...v.near].slice(0, 5).sort((a, b) => a.m - b.m);

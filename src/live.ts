@@ -89,7 +89,7 @@ export function verdict(now = Date.now()): Verdict | null {
   if (key === atKey) return atVal;
   const move = dist(n.lat, n.lon, ...at) > 0.01; // the server has measured from a point of up to two minutes ago
   const spots = move ? n.spots.map((s) => (s.at ? { ...s, m: Math.max(0, Math.round(s.m + (dist(...at, ...s.at) - dist(n.lat, n.lon, ...s.at)) * 1e3)) } : s)) : n.spots;
-  atKey = key; return (atVal = where(spots, { kmh: live.speed ?? live.raw?.gpsKmh ?? n.kmh, still, fresh }, live.land ? local(now, live.land.tz) : null, { indoors: lit, heard: n.heard }));
+  atKey = key; return (atVal = where(spots, { kmh: live.speed ?? live.raw?.gpsKmh ?? n.kmh, still, fresh, quiet: now - live.seen }, live.land ? local(now, live.land.tz) : null, { indoors: lit, heard: n.heard }));
 }
 function signs(now: number): Signs {
   const open = live.conn !== 'hidden', fresh = now - live.seen < IDLE_MS;
@@ -237,9 +237,11 @@ export function polarNightIn(now = Date.now()): number | null {
 // ---------------------------------------------------------------- sources
 let lastCpIdx = -2;
 function onPoint(p: RawPoint): void {
-  const v = speedOf(recent, { lat: p.lat, lon: p.lon, at: p.at });
-  if (v != null && v <= 2 * V_MAX) live.speed = v; // faster than that is a GPS jump
+  const last = recent[recent.length - 1], way = speedOf(recent, { lat: p.lat, lon: p.lon, at: p.at });
+  // points that are minutes apart tell nothing about now, and around a phone that lies still the position jumps about
+  const v = (last && p.at - last.at > IDLE_MS) || (p.still && dist(recent[0].lat, recent[0].lon, p.lat, p.lon) < 0.2) ? null : way;
   if (p.gpsKmh != null && p.gpsKmh <= 2 * V_MAX) live.speed = p.gpsKmh; // the phone measures it directly
+  else if (v == null || v <= 2 * V_MAX) live.speed = v; // faster than that is a GPS jump
   if (live.speed != null && live.speed > CAR_KMH && Date.now() - p.at < SPEED_STALE_MS) live.lastCar = Date.now();
   const kmh = p.gpsKmh ?? v;
   if (kmh != null && kmh > CAR_KMH && kmh <= 2 * V_MAX) live.ride = { at: p.at, kmh };
@@ -254,11 +256,15 @@ function onPoint(p: RawPoint): void {
 /** The server answers before his phone does: where he is, which country and town that is, what stands around him. */
 function takeNow(n: Now | null): void {
   if (!n) return;
+  if (n.silent) setTimeout(() => { if (!document.hidden) void fetchNow().then(takeNow); }, 9000);
   live.now = n; knownPlace(n.lat, n.lon, n.place, n.tiles); made(n.goal);
   if (n.at > live.seen) {
-    if (!n.hidden) onPoint({ lat: n.lat, lon: n.lon, at: n.at, gpsKmh: n.kmh, heading: n.heading, alt: n.alt, steps: null, car: n.car });
+    if (!n.hidden) onPoint({ lat: n.lat, lon: n.lon, at: n.at, gpsKmh: n.kmh, heading: n.heading, alt: n.alt, steps: null, car: n.car, still: n.still });
     else if (step(live.st, n.lat, n.lon, n.at)) { live.seen = n.at; lsSet('yuraState', ser(live.st)); arrived(n.lat, n.lon); }
-  } else if (!live.land && hasPos()) live.land = landOf(...pos());
+  } else {
+    if (!live.land && hasPos()) live.land = landOf(...pos());
+    if (live.raw?.gpsKmh != null && n.at === live.raw.at && !n.hidden && n.kmh == null) { live.raw.gpsKmh = live.raw.heading = live.speed = null; emit('fix'); } // the server also knows the report before this one
+  }
   emit('place'); void peek();
 }
 /** While he stands, the page reads the small picture of his stream, the one that is in the box anyway: a lit room, daylight, the screen of his computer? A new one comes every five minutes. */

@@ -252,7 +252,7 @@ export class World {
   set(c: Cond, rows: Ahead[]): void {
     if (c.goal && this.real && !this.summit) { this.climb(); c = { ...c, goal: false }; }
     this.rows = rows; void this.locate(c);
-    if (c.doing !== 'rest' || !this.real) this.outdoors = false; else this.house = this.real.house(...(c.door ?? [c.lat, c.lon] as [number, number]));
+    if (c.room === 'flat') this.house = null; if (c.doing !== 'rest' || !this.real || c.room === 'flat') this.outdoors = false; else this.house = this.real.house(...(c.door ?? [c.lat, c.lon] as [number, number])); // where he lives has no house one could walk up to
     const first = !this.c, was = this.mode, moved = this.goal !== c.goal || this.wasOut !== this.outdoors; this.goal = c.goal; this.wasOut = this.outdoors; this.land.place(c.goal, c.spruce, c.birch);
     this.c = c; const l = (this.L = lightOf(c));
     const rest = c.doing === 'rest'; if (rest && !this.seated) this.sit().then(() => this.changed()).catch(() => {}); // until the room is here he stands at the road
@@ -308,12 +308,12 @@ export class World {
     const s = this.inn!, on = this.mode === 'rest', day = Math.max(0, Math.min(1, (c.sun.alt + 7) / 9)), k = roomOf(c);
     // he has moved to another place: its room and what stands on the table come first, then the picture changes
     if (on && s.next !== k) { s.next = k; Promise.all([s.use(k), this.yura.place(k).catch(() => {})]).then(() => { if (s.next !== k) return; if (this.c && this.L && this.mode === 'rest') { this.inside(this.c, this.L, snow, wet); this.layout(); this.view(true); } this.changed(); }).catch(() => { s.next = s.kind; }); }
-    const wc = s.kind === 'wc', hotel = s.kind === 'hotel';
+    const wc = s.kind === 'wc', home = s.kind === 'hotel' || s.kind === 'flat';
     s.root.visible = on; if (this.real) this.real.root.visible = !on; if (on) { this.land.cape.visible = false; this.cone.visible = false; } else this.cone.visible = true;
     const glow = on ? (s.set(c, l, snow, wet), s.light()) : null; this.yura.light(this.mine ? glow : null); if (!on) { this.fall.roof(0); for (const h of this.heads) { h.color.set('#fff4e6'); h.distance = 110; } return; }
     if (this.pen) meshes(this.pen.root, (_, mat) => { if ('envMap' in mat) (mat as MeshStandardMaterial).envMap = s.env; });
     this.sun.intensity = 0; this.sun.castShadow = false; this.fill.intensity = 0.1 + 0.12 * day;
-    const L = this.lamp, [a, b] = this.heads; L.color.set(wc ? '#f1f6ff' : hotel ? '#ffcb8e' : '#ffd9ae'); L.intensity = wc ? 9 : 9.5 - 3.5 * day; L.castShadow = true; L.distance = 6; L.angle = 0.95; L.decay = 1.6; L.position.set(wc ? 0.05 : 0.28, 2.5, wc ? -0.7 : -0.62); L.target.position.set(0, wc ? 0.4 : 0.72, wc ? 0.3 : -0.28);
+    const L = this.lamp, [a, b] = this.heads; L.color.set(wc ? '#f1f6ff' : home ? '#ffcb8e' : '#ffd9ae'); L.intensity = wc ? 9 : 9.5 - 3.5 * day; L.castShadow = true; L.distance = 6; L.angle = 0.95; L.decay = 1.6; L.position.set(wc ? 0.05 : 0.28, 2.5, wc ? -0.7 : -0.62); L.target.position.set(0, wc ? 0.4 : 0.72, wc ? 0.3 : -0.28);
     a.color.set('#eaf2ff'); a.position.set(9.1, 4.4, 4.6); a.target.position.set(8.95, 0, 5.2); a.distance = 11; a.angle = 1.25; a.decay = 1.7; a.intensity = c.fuel ? 46 - 26 * day : 0;
     b.color.copy(new Color(c.fuel ? '#dce9ff' : '#ffd8a8').lerp(l.amb, day)); b.position.set(4.6, 3.3, 1.1); b.target.position.set(0, 1, -0.2); b.distance = 14; b.angle = 0.7; b.decay = 1.7; b.intensity = wc ? 0 : (c.fuel ? 17 : 5) * (1 - day) + 62 * day;
     this.fall.roof(c.fuel ? 2 : 1); this.fall.set(wc ? 'none' : c.fall, wc ? 0 : c.power, this.wind, 0, l.amb.clone().multiplyScalar(0.34 + 0.78 * (1 - l.night)), new Vector3(8.9, 8.4, 6.8), new Color('#e6f0ff').multiplyScalar(c.fuel ? 1.5 - day : 0.15), this.H * this.px * 0.5 / Math.tan((this.cam.fov * Math.PI) / 360));

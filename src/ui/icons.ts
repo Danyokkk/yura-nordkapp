@@ -25,6 +25,7 @@ const P: Record<string, string> = {
   map: '<path d="m3.8 6.4 5.2-2 6 2.4 5.2-2v12.8l-5.2 2-6-2.4-5.2 2zM9 4.6v12.4M15 7v12.4"/>',
   burger: '<path d="M4.2 10.4c0-3.5 3.4-5.9 7.8-5.9s7.8 2.4 7.8 5.9zM3.6 13.6h16.8M4.4 16.7h15.2v.5a2.4 2.4 0 0 1-2.4 2.4H6.8a2.4 2.4 0 0 1-2.4-2.4z"/>',
   cup: '<path d="M4.8 9h11.4v5.6a4.6 4.6 0 0 1-4.6 4.6H9.4a4.6 4.6 0 0 1-4.6-4.6zM16.2 10.6h1.5a2.3 2.3 0 0 1 0 4.6h-1.5M8.4 6.2V4.4M12.4 6.2V4.4"/>',
+  home: '<path d="M3.6 11.4 12 4.2l8.4 7.2M5.8 9.8v9.4a.8.8 0 0 0 .8.8h10.8a.8.8 0 0 0 .8-.8V9.8M9.9 20v-5.4h4.2V20"/>',
   bed: '<path d="M3.2 19V6.2M3.2 15.8h17.6V19M20.8 15.8v-2.4a3 3 0 0 0-3-3H11v5.4"/><circle cx="7.1" cy="11.9" r="1.9"/>',
   basket: '<path d="M3.4 10h17.2l-1.6 8a2 2 0 0 1-2 1.6H7a2 2 0 0 1-2-1.6zM8 10l3-5.6M16 10l-3-5.6M9.6 13.4v2.8M14.4 13.4v2.8"/>',
   train: '<path d="M7.4 3.6h9.2A2.4 2.4 0 0 1 19 6v8.4a2.6 2.6 0 0 1-2.6 2.6H7.6A2.6 2.6 0 0 1 5 14.4V6a2.4 2.4 0 0 1 2.4-2.4zM5 10.4h14M7.8 17l-2 3.4M16.2 17l2 3.4M8.7 13.7h.01M15.3 13.7h.01"/>',
@@ -42,6 +43,7 @@ const P: Record<string, string> = {
   info: '<circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v5M12 7.9h.01"/>',
   check: '<path d="m4.8 12.6 4.6 4.6L19.4 6.8"/>',
   car: '<path d="M4 16.6v-3.4l2-5a2 2 0 0 1 1.9-1.4h8.2A2 2 0 0 1 18 8.2l2 5v3.4M4 13.2h16M4 16.6h16M6 16.6v2M18 16.6v2"/>',
+  chevron: '<path d="m9.2 5.4 6.600 6.600-6.600 6.600"/>',
 };
 export const icon = (n: keyof typeof P | string, size = 22): string =>
   `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] ?? ''}</svg>`;

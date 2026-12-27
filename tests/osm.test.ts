@@ -43,7 +43,7 @@ test('answer: the hour he reached the globe comes with it', async () => {
   const t = NOW - 5 * 864e5; assert.equal((await answer({ ...from(raw(), 1), async goal() { return t; } }, NOW)).goal, t); assert.equal((await answer(from(raw(), 1), NOW)).goal, null);
 });
 test('answer: broken sources leave a gap, not an error', async () => {
-  const no = async () => { throw Error('down'); }, a = await answer({ phone: no, tiles: no, place: no, spots: no, heard: no, async last() { return [LAT, LON, NOW / 1e3 - 600]; } }, NOW); assert.equal(a.hidden, true); assert.deepEqual(a.spots, []); assert.equal(a.lat, LAT);
+  const no = async () => { throw Error('down'); }, a = await answer({ phone: no, tiles: no, place: no, spots: no, heard: no, async last() { return [LAT, LON, NOW / 1e3 - 600]; } }, NOW); assert.equal(a.hidden, true); assert.equal(a.silent, true, 'nobody knows whether he hides'); assert.deepEqual(a.spots, []); assert.equal(a.lat, LAT); assert.equal((await answer(from(null, 30), NOW)).silent, undefined, 'he hides');
 });
 test('places around him are remembered: another process finds them in the store', async () => {
   let had: Awaited<ReturnType<Store['get']>> = { lat: 10, lon: 10, all: [node(10, 0, { amenity: 'cafe', name: 'X' })].map((e) => ({ ...e, lat: 10.0001, lon: 10 })) }; const store: Store = { async get() { return had; }, async set(k) { had = k; } };
