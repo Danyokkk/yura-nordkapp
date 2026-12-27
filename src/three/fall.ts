@@ -41,10 +41,12 @@ export class Fall {
     this.snow.visible = s; this.rain.visible = w;
     this.snow.geometry.setDrawRange(0, Math.round((this.snow.geometry.attributes.position.count) * (0.25 + 0.75 * power)));
     this.rain.geometry.setDrawRange(0, 2 * Math.round((this.rain.geometry.attributes.position.count / 2) * (0.25 + 0.75 * power)));
-    this.vel.set(wind.x * 0.55, w && !s ? -8.5 : -1.15 - 0.5 * power, wind.z * 0.55 - Math.min(14, own));
-    this.u.uV.value.copy(this.vel); this.u.uAmb.value.copy(amb); this.u.uLampC.value.copy(lampC); this.u.uH.value = px * (s ? 0.85 + 0.55 * power : 1); this.u.uA.value = w && !s ? 0.55 : 0.95;
+    this.down = w && !s ? -8.5 : -1.15 - 0.5 * power; this.blow(wind, own); this.u.uAmb.value.copy(amb); this.u.uLampC.value.copy(lampC); this.u.uH.value = px * (s ? 0.85 + 0.55 * power : 1); this.u.uA.value = w && !s ? 0.55 : 0.95;
     if (lampP) this.u.uLampP.value.copy(lampP); else this.u.uLampP.value.set(0, -99, 0);
   }
+  private down = -1.2;
+  /** The road bends: the same wind comes from another side. */
+  blow(wind: Vector3, own: number): void { this.vel.set(wind.x * 0.55, this.down, wind.z * 0.55 - Math.min(14, own)); this.u.uV.value.copy(this.vel); }
   /** 0: open air; 1: the camera is in a room, it snows behind its window; 2: and not under the roof over the pumps */
   roof(k: 0 | 1 | 2): void { this.u.uRoof.value = k; }
   tick(dt: number, t: number): void { if (!this.snow.visible && !this.rain.visible) return; this.u.uTime.value = t; this.u.uDrift.value.addScaledVector(this.vel, dt); const d = this.u.uDrift.value; if (d.length() > 6000) d.set(0, 0, 0); }

@@ -37,12 +37,14 @@ let last: { lat: number; lon: number; place: Place | null } | null = null, tiles
 /** the server has already looked around this place */
 export function knownPlace(lat: number, lon: number, place: Place | null, tiles: string | null): void { tilesUrl ??= tiles; if (place) last = { lat, lon, place }; }
 
+/** Address of the vector tiles; asked for only when the server has not said it. */
+export const tilesAddress = async (): Promise<string> => (tilesUrl ??= (await (await fetch(TILES)).json()).tiles[0] as string);
+
 /** Nearest known town and the road he is on, read from the same vector tiles the map uses. */
 export async function placeNear(lat: number, lon: number): Promise<Place | null> {
   if (last && dist(last.lat, last.lon, lat, lon) < 0.4) return last.place;
   const { placeAt, tilesFrom } = await import('./around.ts');
-  tilesUrl ??= (await (await fetch(TILES)).json()).tiles[0] as string;
-  const place = await placeAt(tilesFrom(tilesUrl), lat, lon);
+  const place = await placeAt(tilesFrom(await tilesAddress()), lat, lon);
   last = { lat, lon, place };
   return place;
 }

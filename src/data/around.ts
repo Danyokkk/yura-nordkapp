@@ -17,7 +17,7 @@ export function tilesFrom(tiles: string, ms = 6000): Get {
       if (!r.ok) throw Error('tile ' + r.status);
       return { t: new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer()))), x, y, z };
     })));
-    return p;
+    p.catch(() => had.delete(k)); return p; // one that failed is asked for again next time
   };
 }
 const spotOf = (z: number, lat: number, lon: number): [number, number] => {
@@ -45,6 +45,8 @@ export async function placeAt(get: Get, lat: number, lon: number): Promise<Place
   try { const ref = await roadAt(get, lat, lon); if (best && ref) best.road = ref; } catch { /* no road number, not a problem */ }
   return best;
 }
+/** «E 4.15» is a slip road of the E 4 */
+export const roadName = (ref: string): string => ref.split(';')[0].trim().replace(/^(E ?\d+)\.\d+$/, '$1').replace(/\s+/g, '\u00a0');
 /** number of the big road within 180 m, as «E 4» */
 async function roadAt(get: Get, lat: number, lon: number): Promise<string | null> {
   const b = await here(get, 12, lat, lon), N = b.t.layers.transportation_name, k = Math.cos((lat * Math.PI) / 180);
@@ -61,7 +63,7 @@ async function roadAt(get: Get, lat: number, lon: number): Promise<string | null
       if (d < m) { m = d; ref = p.ref; }
     }
   }
-  return ref && ref.split(';')[0].replace(/\s+/g, '\u00a0');
+  return ref && roadName(ref);
 }
 
 /** classes of the map's points of interest where somebody on the road sits down or shops; how near it must be to mean him, metres */
@@ -81,7 +83,7 @@ export async function spotAt(get: Get, lat: number, lon: number): Promise<Spot |
     for (let i = 0; i < (L?.length ?? 0); i++) {
       const f = L!.feature(i), p = f.properties as Record<string, string>, k = KINDS[p.subclass] ?? KINDS[p.class]; if (!k || p.subclass === 'charging_station') continue; // the map calls a charging post in a car park «fuel» too
       const [lo, la] = where(f, a!).coordinates as [number, number], m = dist(lat, lon, la, lo) * 1000, s = (m / k[1]) * (k[0] === 'fuel' ? 0.6 : 1);
-      if (m <= k[1] && s < score) { score = s; best = { kind: k[0], name: p['name:latin'] || p.name || null, m: Math.round(m) }; }
+      if (m <= k[1] && s < score) { score = s; best = { kind: k[0], name: p['name:latin'] || p.name || null, m: Math.round(m), at: [+la.toFixed(6), +lo.toFixed(6)] }; }
     }
   }
   return best;

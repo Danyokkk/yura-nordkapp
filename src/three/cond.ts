@@ -9,6 +9,8 @@ import { doing, heading, live, numbers, pos, scene, standing, type Doing, type S
 
 export interface Cond {
   t: number; lat: number; lon: number;
+  /** when his phone told this place, unix ms; the address of the map tiles, when the server has said it */
+  at: number; tiles: string | null;
   /** direction of the road ahead, degrees from north; it is +Z of the scene */
   heading: number;
   sun: SkyPos; moon: SkyPos & { lit: number };
@@ -27,6 +29,8 @@ export interface Cond {
   act: Act | null; by: Scene['by'];
   /** he sits at a filling station; its name on the map */
   fuel: boolean; spot: string | null;
+  /** where that place stands, latitude and longitude */
+  door: [number, number] | null;
   /** the time on the wall where he is, as if it were UTC, ms; the country */
   clock: number; land: string;
   /** number of the road he is on, as «E 4» */
@@ -64,7 +68,7 @@ export function cond(now = Date.now()): Cond {
   const seen = scene(now), act = (sim.do as Doing) ?? seen.doing, room = (sim.room as Room) ?? seen.room, goal = act !== 'car' && (!!sim.goal || (numbers(now).finished && dist(lat, lon, R[LAST].lat, R[LAST].lon) < 5));
   const vis = Math.max(60, sim.fog ? 6000 / 30 ** +sim.fog : Math.min(w?.visibility ?? 3e4, k?.fog ? 6000 / 30 ** k.fog : 3e4));
   return {
-    t: now, lat, lon, heading: goal ? 0 : sim.head ? +sim.head : roadBearing(), // the globe looks north over the sea
+    t: now, lat, lon, at: sim.lat ? 0 : live.seen, tiles: live.now?.tiles ?? null, heading: goal ? 0 : sim.head ? +sim.head : roadBearing(), // the globe looks north over the sea
     sun, moon: moonPos(now, lat, lon), sidereal: (gmst(now) + lon + 360) % 360,
     cloud: +(sim.cloud ?? w?.cloud ?? 40) / 100, fall: (sim.fall as Fall) ?? k?.fall ?? 'none', power: +(sim.power ?? k?.power ?? 0),
     fog: Math.max(0, Math.min(1, Math.log(6000 / vis) / Math.log(30))), vis,
@@ -73,7 +77,7 @@ export function cond(now = Date.now()): Cond {
     load: Math.max(goal ? 0.45 : 0, +(sim.load ?? live.load ?? ((w?.temp ?? -2) < -1 && (w?.snowDepth ?? 0.2) > 0.1 ? 0.7 : 0.1))),
     oval: live.kp == null && !sim.kp ? null : (66.5 - 2 * kp - geomagLat(lat, lon)) * 111, kp,
     doing: goal ? 'stand' : act, goal, spruce: goal ? 0 : fade(67.4, 69.5, lat), birch: goal ? 0 : fade(69.8, 70.7, lat), speed: +(sim.v ?? live.speed ?? (act === 'car' ? live.ride.kmh : 0)), still: sim.still ? +sim.still * 6e4 : standing(now), road: live.place?.road ?? null,
-    act: (sim.act as Act) ?? seen.act, by: (sim.by as Scene['by']) ?? (sim.do ? (sim.do === 'rest' ? 'stream' : 'phone') : seen.by), fuel: room === 'gas_station' || (!sim.room && seen.spot?.kind === 'fuel' && room !== 'hotel' && room !== 'home'), spot: sim.spot ?? seen.spot?.name ?? null,
-    clock: now + zoneShift(live.land?.tz ?? 'Europe/Kyiv', now), land: live.land?.id ?? '',
+    act: (sim.act as Act) ?? seen.act, by: (sim.by as Scene['by']) ?? (sim.do ? (sim.do === 'rest' ? 'stream' : 'phone') : seen.by), fuel: room === 'gas_station' || (!sim.room && seen.spot?.kind === 'fuel' && room !== 'hotel' && room !== 'home'), spot: sim.spot ?? seen.spot?.name ?? null, door: sim.lat ? null : seen.spot?.at ?? null,
+    clock: now + zoneShift(live.land?.tz ?? 'Europe/Kyiv', now), land: sim.land ?? (sim.lat ? '' : live.land?.id ?? ''),
   };
 }

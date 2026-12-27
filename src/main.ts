@@ -1,6 +1,6 @@
 import { START } from './core/config.ts';
 import { bare, lite, saver, small, spare, thrifty, within } from './core/device.ts';
-import { LAST, R, project } from './core/route.ts';
+import { LAST, R, dist, project } from './core/route.ts';
 import type { At } from './core/track.ts';
 import { landAt } from './data/geo.ts';
 import { firstNow } from './data/now.ts';
@@ -28,7 +28,8 @@ import type { YuraMarker } from './ui/yura.ts';
 import { drawSpace } from './ui/stars.ts';
 import { cpCard } from './ui/cp.ts';
 import { party } from './ui/party.ts';
-import { fitNear, isNear, nearAhead, nearDark, nearPads, onNear, onNearInk, setNear } from './ui/near.ts';
+import { fitNear, isNear, nearAhead, nearDark, nearPads, nearTrip, onNear, onNearInk, setNear } from './ui/near.ts';
+import { roadBearing } from './three/cond.ts';
 
 // The page starts in two steps. The words, the board and the signs are here at once. The map comes beside them in a piece of its own.
 // An address that leads straight to him (a shared link, a stream overlay) shows the 3D scene first, the map gets ready under it.
@@ -157,6 +158,11 @@ function wire(v: LiveMap, mark: YuraMarker): void {
   v.map.on('move', space); addEventListener('resize', space); space();
   v.onCheckpoint = cpCard;
   v.map.on('dragstart', () => { if (live.st.follow) setFollow(false); });
+  // whoever comes as close to him as the map can lands beside him
+  let z0 = 99; v.map.on('zoom', (e) => {
+    const z = v.map.getZoom(), closer = z > z0; z0 = z; if (!closer || z < 17 || !(e as { originalEvent?: unknown }).originalEvent || isNear() || replaying() || v.busy || flat) return;
+    const a = v.map.project([mark.at[1], mark.at[0]]), b = v.map.project(v.map.getCenter()); if (Math.hypot(a.x - b.x, a.y - b.y) < Math.min(innerWidth, innerHeight) * 0.3) void tab(true);
+  });
   const lines = () => { v.setLines(live.planner.lines(live.st)); }, way = () => v.setGps(live.trk), his = () => { mark.update(); v.stepAside(pos()); const d = doing(); if (d !== did) { did = d; if (!wide.matches) v.setPads(pads()); } }; let did = doing();
   on('road', lines); on('track', way);
   on(['fix', 'tick'], his); v.map.on('moveend', () => v.stepAside(pos()));
@@ -192,6 +198,30 @@ nearPads(() => {
   return { left: p.left, right: wide.matches ? (tv.height > 200 ? innerWidth - tv.left : 40) : 0, top: note ? Math.max(0, (note + 8 - 0.265 * (innerHeight - bottom)) / 0.735) : 0, bottom };
 });
 onNearInk(ink);
+/** The map and the scene are one flight: how close the map comes before the scene takes over, and how it stood before that. */
+const DOWN = { zoom: 16.4, pitch: 60 }; let before: { zoom: number; pitch: number; bearing: number } | null = null, covered = false;
+nearTrip({
+  down(at, bearing, free) {
+    const v = view, him = yura; if (!v || !him || calm.matches || bare || intro || obs != null || !hasPos()) return null;
+    const m = v.map, z = m.getZoom(); before ??= { zoom: Math.min(z, 14), pitch: m.getPitch(), bearing: m.getBearing() }; him.hold(at, 900);
+    return v.dive(at, { zoom: Math.max(DOWN.zoom, Math.min(17, z)), pitch: DOWN.pitch, bearing: bearing ?? roadBearing(), pads: free }, z > 15 ? 700 : z > 12 ? 1500 : 2100);
+  },
+  async meet(at, free) {
+    const v = view!, m = v.map, p = m.project([at[1], at[0]]), c = m.project(m.getCenter()); yura!.hold(at, 0);
+    await v.dive(at, { zoom: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing(), pads: free }, Math.hypot(p.x - c.x, p.y - c.y) > 3 ? 320 : 0);
+    return { bearing: m.getBearing(), pitch: m.getPitch(), dist: v.reach, sat: v.base === 'sat' };
+  },
+  under(at, bearing, dist, free) {
+    const v = view; if (!v || !yura || obs != null) return null; yura.hold(at, 0);
+    void v.dive(at, { zoom: Math.min(DOWN.zoom, v.zoomAt(dist)), pitch: DOWN.pitch, bearing, pads: free }, 0); return { bearing, pitch: DOWN.pitch, dist: v.reach, sat: v.base === 'sat' };
+  },
+  rest(v) { covered = v; view?.rest(v); },
+  up(hand) {
+    const v = view, to = before ?? { zoom: START_ZOOM(), pitch: PITCH(), bearing: 0 }; before = null; if (!v || !yura) return; let at = yura.at; v.rise(); yura.free();
+    const far = dist(...at, ...yura.at) > 25; if (far) at = yura.at; // meanwhile his phone told of a place far away: the map goes there with him
+    if (hand && !far) v.map.easeTo({ padding: v.pads, duration: 500 }); else v.fly(at, to.zoom, to.pitch, to.bearing, 1600);
+  },
+}, () => void tab(false));
 if (obs == null) nearAhead($('seg').querySelector<HTMLElement>('[data-v=near]')!);
 function tab(near: boolean): Promise<void> {
   if (near && replaying()) stopReplay();
@@ -241,6 +271,7 @@ async function open(): Promise<void> {
     // whoever goes to the map meanwhile does not wait for the scene
     await Promise.race([tab(true), new Promise<void>((r) => $('seg').addEventListener('click', () => r(), { once: true }))]);
     if (obs != null && $('world').dataset.ready === '') { calmed(); return; } // the overlay never shows the map
+    for (let i = 0; i < 25 && isNear(); i++) await new Promise((r) => setTimeout(r, 200)); // the camera lands first, then the map loads under the scene
     if (isNear()) await spare(2500);
   }
   // the first question to the server is on its way since the first line of the page: it knows where he is, so the map can open right there
@@ -253,12 +284,17 @@ async function open(): Promise<void> {
     if (!view && !(e instanceof GPUInitializationError)) throw e;
     if (!view) { withoutMap(); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); letPlay(); return; }
   }
-  const v = view, quick = calm.matches || params.has('quick');
+  const v = view, quick = calm.matches || params.has('quick'); v.rest(covered);
   yura = new YuraMarker(v); ghost = new Ghost(v);
   if (import.meta.env.DEV) Object.assign(window, { view, live });
   wire(v, yura); light();
   await (lite || straight ? arrive(v, here, quick) : fly(v, quick));
   if (!straight) { if (location.hash === '#poruch') void tab(true); byAddress(); }
+}
+/** The road cameras along his way are signs on the map. They come last of all. */
+async function bringCams(v: LiveMap): Promise<void> {
+  if (saver) return; const { along, camName, openCam } = await import('./ui/cam.ts'), set = async (): Promise<void> => v.setCams(await along(), openCam, camName);
+  await set(); let had = 0; on('road', () => { if (Date.now() - had > 6e4) { had = Date.now(); void set(); } });
 }
 /** Phones and weak computers: the map is already where he is, it only settles; the heavy things follow one after another. */
 async function arrive(v: LiveMap, here: boolean, quick: boolean): Promise<void> {
@@ -268,11 +304,12 @@ async function arrive(v: LiveMap, here: boolean, quick: boolean): Promise<void> 
     if (hasPos() && live.st.follow) toYura(quick ? 0 : 2400);
   }
   await v.still(7000); calmed();
-  if (here && !quick && live.st.follow && !v.map.isMoving()) v.map.easeTo({ zoom: START_ZOOM(), pitch: PITCH(), duration: 1500, easing: (t) => 1 - (1 - t) ** 3 });
+  if (here && !quick && live.st.follow && !v.map.isMoving() && !isNear() && !v.held) v.map.easeTo({ zoom: START_ZOOM(), pitch: PITCH(), duration: 1500, easing: (t) => 1 - (1 - t) ** 3 });
   if (!thrifty()) { v.showHills(); await v.still(5000); }
   await spare(); await bringFigure();
   await spare(3000); await v.readyBelow();
   if (!small) { await spare(2500); letPlay(); }
+  await spare(2500); void bringCams(v).catch((e) => { console.warn(e); });
 }
 /** A computer that can do it: from space down to where he is. */
 async function fly(v: LiveMap, quick: boolean): Promise<void> {
@@ -304,7 +341,7 @@ async function fly(v: LiveMap, quick: boolean): Promise<void> {
   const him = bringFigure();
   await v.still(3500); calmed();
   v.busy = false; v.syncTerrain();
-  void him.then(() => spare(3000)).then(() => v.readyBelow());
+  void him.then(() => spare(3000)).then(() => v.readyBelow()).then(() => spare(2500)).then(() => bringCams(v)).catch((e) => { console.warn(e); });
   letPlay(); // the player starts only when it is visible, otherwise Twitch refuses to autoplay
 }
 void open().catch((e) => { console.error(e); delete root.dataset.intro; intro = false; light(); numbersChanged(); layout(); calmed(); letPlay(); });

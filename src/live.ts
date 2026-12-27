@@ -13,7 +13,7 @@ import { auroraReach, dayInfo, phaseOf, sunPos, type DayInfo, type Phase, type S
 import { cachedRoute, fetchRoute, fetchSeed, fetchTrack } from './data/api.ts';
 import { connectTracker, type RawPoint } from './data/tracker.ts';
 import { outside } from './data/outside.ts';
-import { pollStream, stream, thumb } from './data/twitch.ts';
+import { pollStream, stream, thumbUrl } from './data/twitch.ts';
 import { fetchKp, fetchLoad, fetchTempPoints, fetchWeather, type TempPoint, type Weather } from './data/weather.ts';
 import { knownPlace, landAt, loadLands, placeNear, type Place } from './data/geo.ts';
 import { fetchNow, firstNow, type Now } from './data/now.ts';
@@ -231,7 +231,7 @@ async function peek(): Promise<void> {
   const now = Date.now(), slot = Math.floor(now / 3e5); // a new preview comes every five minutes
   if (slot === peeked || document.hidden || !stream.since || live.conn === 'hidden' || live.now?.eyes || judge({ ...signs(now), dark: null }).by !== 'map') return;
   const was = doing(); peeked = slot;
-  const yes = sunPos(now, ...pos()).alt < -6 ? await outside(thumb()) : false;
+  const yes = sunPos(now, ...pos()).alt < -6 ? await outside(thumbUrl(640, 360)) : false;
   if (yes != null) live.dark = yes ? now - 2 * 60e3 : null;
   if (doing() !== was) emit('place');
 }

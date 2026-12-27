@@ -2,7 +2,7 @@
 // and the aurora oval for the current Kp. One mesh, one draw call; it fades into the vector map around zoom 5–6.
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import { subsolar } from '../core/sun.ts';
-import { DONE, PATIENCE } from './programs.ts';
+import { DONE, patience } from './programs.ts';
 
 const FRAG = `#version 300 es
 precision highp float;
@@ -136,7 +136,7 @@ export class Earth implements CustomLayerInterface {
       gl.linkProgram(p);
       this.making.set(d.variantName, m = { p, at: performance.now() });
     }
-    if (gl.getExtension('KHR_parallel_shader_compile') && !gl.getProgramParameter(m.p, DONE) && performance.now() - m.at < PATIENCE) { this.map!.triggerRepaint(); return null; }
+    if (gl.getExtension('KHR_parallel_shader_compile') && !gl.getProgramParameter(m.p, DONE) && performance.now() - m.at < patience()) { this.map!.triggerRepaint(); return null; }
     const p = m.p; this.making.delete(d.variantName); if (this.born) this.born = performance.now(); // it fades in from now on
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); this.tex = []; return null; } // the vector map shows instead
     const u: Prog['u'] = {};

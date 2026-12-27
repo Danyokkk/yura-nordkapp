@@ -122,10 +122,14 @@ const SF = /* glsl */ `varying vec3 vC; varying float vA; void main() { float d 
 
 export class Sky {
   dome: Mesh; stars: Points; mat: ShaderMaterial; smat: ShaderMaterial;
-  sun = new Vector3(0, 1, 0); moon = new Vector3(0, 1, 0);
+  /** the hills at the edge of the world are real ones: none are drawn on the sky */
+  open = false;
+  sun = new Vector3(0, 1, 0); moon = new Vector3(0, 1, 0); private still = new Matrix4(); private spin = new Matrix4();
+  /** Turns the whole sky, radians: the road bends under him, the sun stays where it is. */
+  turn(a: number): void { this.dome.rotation.y = a; this.stars.matrix.multiplyMatrices(this.spin.makeRotationY(a), this.still); this.stars.matrixWorldNeedsUpdate = true; }
   constructor(scene: Scene) {
     this.mat = new ShaderMaterial({
-      vertexShader: 'varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * viewMatrix * vec4(position * 900. + cameraPosition, 1.); gl_Position = p.xyww; gl_Position.z = p.w * .99999; }',
+      vertexShader: 'varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * viewMatrix * vec4(mat3(modelMatrix) * position * 900. + cameraPosition, 1.); gl_Position = p.xyww; gl_Position.z = p.w * .99999; }',
       fragmentShader: FRAG, side: BackSide, depthWrite: false, defines: { STEPS: lite ? 14 : 34 },
       uniforms: { uSun: { value: this.sun }, uMoon: { value: this.moon }, uZen: { value: new Color() }, uHor: { value: new Color() }, uGlow: { value: new Color() }, uHill: { value: new Color() }, uSnowy: { value: new Color() }, uSea: { value: 0 }, uTrees: { value: 1 }, uTime: { value: 0 }, uCloud: { value: 0 }, uNight: { value: 0 }, uAur: { value: 0 }, uOval: { value: 4 }, uNorth: { value: 0 }, uHillH: { value: 0.05 }, uFog: { value: 0 }, uSunUp: { value: 1 }, uN: { value: noiseTex() } },
     });
@@ -149,14 +153,14 @@ export class Sky {
     // brighter with Kp, gone in daylight; clouds are drawn over it by the shader
     u.uAur.value = c.oval == null ? 0 : L.night * Math.max(0, Math.min(1, (13 - Math.max(0, c.oval / 100)) / 8)) * (0.45 + 0.13 * c.kp) * (1 - c.fog);
     // hills: low forest in Sweden and Finland, real mountains in Norway
-    u.uHillH.value = c.lat > 69.2 ? 0.16 : c.lat > 60 ? 0.06 : 0.03;
-    u.uSea.value = c.goal ? 1 : 0; u.uTrees.value = Math.max(c.spruce, c.birch * 0.35); u.uSnowy.value.copy(L.ground).multiplyScalar(0.5 + 0.12 * (1 - L.night)).lerp(L.hor, 0.12); // bare white mountains in the far north
+    u.uHillH.value = this.open ? -0.0875 : c.lat > 69.2 ? 0.16 : c.lat > 60 ? 0.06 : 0.03; // -0.0875 takes the near line of hills to the horizon as well
+    u.uSea.value = c.goal ? 1 : 0; u.uTrees.value = this.open ? 0 : Math.max(c.spruce, c.birch * 0.35); u.uSnowy.value.copy(L.ground).multiplyScalar(0.5 + 0.12 * (1 - L.night)).lerp(L.hor, this.open ? 1 : 0.12); // bare white mountains in the far north
     this.smat.uniforms.uVis.value = L.night * clear; this.smat.uniforms.uPx.value = px;
     // equatorial frame to the scene: z to the pole, turned by sidereal time and latitude
     const th = (c.sidereal * Math.PI) / 180, fi = (c.lat * Math.PI) / 180, h = (c.heading * Math.PI) / 180;
     const E = [-Math.sin(th), Math.cos(th), 0], N = [-Math.sin(fi) * Math.cos(th), -Math.sin(fi) * Math.sin(th), Math.cos(fi)], U = [Math.cos(fi) * Math.cos(th), Math.cos(fi) * Math.sin(th), Math.sin(fi)];
     const X = E.map((e, i) => -(e * Math.cos(h) - N[i] * Math.sin(h))), Z = E.map((e, i) => e * Math.sin(h) + N[i] * Math.cos(h));
-    this.stars.matrix.copy(new Matrix4().set(X[0], X[1], X[2], 0, U[0], U[1], U[2], 0, Z[0], Z[1], Z[2], 0, 0, 0, 0, 1)); this.stars.matrixWorldNeedsUpdate = true;
+    this.still.set(X[0], X[1], X[2], 0, U[0], U[1], U[2], 0, Z[0], Z[1], Z[2], 0, 0, 0, 0, 1); this.turn(this.dome.rotation.y);
   }
   tick(t: number): void { this.mat.uniforms.uTime.value = t; this.smat.uniforms.uTime.value = t; }
 }

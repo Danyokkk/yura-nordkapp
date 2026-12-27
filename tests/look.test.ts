@@ -5,7 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { PbfWriter } from 'pbf';
 import { ask, look, read, type Eyes, type Memory } from '../server/look.ts';
 import { answer, type Sources } from '../server/now.ts';
-import { placeAt, spotAt, tilesFrom } from '../src/data/around.ts';
+import { dist } from '../src/core/route.ts';
+import { placeAt, roadName, spotAt, tilesFrom } from '../src/data/around.ts';
 
 const MIN = 6e4, NOW = 1_800_000_000_000, JPEG = Buffer.from('ffd8ffe0', 'hex');
 /** eyes that remember, count what they cost and see what they are told to see */
@@ -98,9 +99,14 @@ async function around(points: [string, number, Record<string, string>][]): Promi
 }
 test('around: a filling station wins over the shop inside it, far places do not count', async () => {
   const shop = { class: 'shop', subclass: 'convenience', name: 'Kiosk' }, fuel = { class: 'fuel', subclass: 'fuel', name: 'Circle K' };
-  assert.deepEqual(await spotAt(await around([['poi', 20, shop], ['poi', 40, fuel]]), 63.29578, 18.71996), { kind: 'fuel', name: 'Circle K', m: 40 });
+  const { at, ...spot } = (await spotAt(await around([['poi', 20, shop], ['poi', 40, fuel]]), 63.29578, 18.71996))!;
+  assert.deepEqual(spot, { kind: 'fuel', name: 'Circle K', m: 40 });
+  assert.ok(Math.abs(dist(63.29578, 18.71996, ...at!) * 1000 - 40) < 1.5, 'the scene puts the camera at the house itself');
   assert.equal((await spotAt(await around([['poi', 20, shop]]), 63.29578, 18.71996))?.kind, 'shop');
   assert.equal(await spotAt(await around([['poi', 300, fuel], ['poi', 5, { class: 'school', subclass: 'school', name: 'Skola' }]]), 63.29578, 18.71996), null);
+});
+test('around: the road sign shows the road, not its slip road', () => {
+  assert.equal(roadName('E 4.15'), 'E\u00a04'); assert.equal(roadName('E4.02;97'), 'E4'); assert.equal(roadName('E 75;4'), 'E\u00a075'); assert.equal(roadName('97'), '97'); assert.equal(roadName('E 6'), 'E\u00a06');
 });
 test('around: a charging post in a car park is no filling station', async () => {
   const post = { class: 'fuel', subclass: 'charging_station', name: 'Scandic hotel' }, coop = { class: 'grocery', subclass: 'supermarket', name: 'Coop' };

@@ -14,7 +14,8 @@ interface Inside { painter: Painter; terrain?: unknown; triggerRepaint(): void; 
 interface Making { k: Kind; p: WebGLProgram; shaders: WebGLShader[]; at: number }
 
 export const DONE = 0x91b1; // COMPLETION_STATUS of KHR_parallel_shader_compile
-export const PATIENCE = 6e3; // a card that has not said «ready» by then is simply waited for, as the library does
+/** a card that has not said «ready» by then is simply waited for, as the library does; under the 3D scene nobody sees the map and it has all the time */
+export const patience = (): number => (document.documentElement.hasAttribute('data-near') ? 6e4 : 6e3);
 const LATER = new Error('built beside the page');
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 /** what these draw is kept and used again later, so it has to be there the first time: the library waits for them as before */
@@ -95,7 +96,7 @@ export class Programs {
     try { this.get(m.k); } catch { /* the library builds this one itself */ } finally { this.hand = null; }
     m.shaders.forEach((s) => this.gl!.deleteShader(s)); this.ready.add(idOf(m.k));
   }
-  private done(m: Making): boolean { return !!this.gl!.getProgramParameter(m.p, DONE) || performance.now() - m.at > PATIENCE; }
+  private done(m: Making): boolean { return !!this.gl!.getProgramParameter(m.p, DONE) || performance.now() - m.at > patience(); }
   /** Asks the card now and then what is ready, and the map is drawn again. */
   private look(): void {
     this.timer ||= window.setTimeout(() => {

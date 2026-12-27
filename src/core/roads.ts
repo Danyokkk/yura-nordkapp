@@ -4,8 +4,8 @@ import { LAST, R, cpIdx, dist, lineTo, nextIdx, type State } from './route.ts';
 /** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route */
 export type RoadPt = [number, number, number];
 
-/** Google polyline (precision 5), thinned to ROAD_STEP. Km are summed over all vertices before thinning. */
-export function decode(str: string): RoadPt[] {
+/** Google polyline (precision 5), thinned to `step` km. Km are summed over all vertices before thinning. */
+export function decode(str: string, step = ROAD_STEP): RoadPt[] {
   const out: RoadPt[] = [];
   let i = 0, lat = 0, lon = 0, km = 0, prev: [number, number] | null = null;
   while (i < str.length) {
@@ -18,7 +18,7 @@ export function decode(str: string): RoadPt[] {
     const p: [number, number] = [lat / 1e5, lon / 1e5], l = out[out.length - 1];
     if (prev) km += dist(prev[0], prev[1], p[0], p[1]);
     prev = p;
-    if (!l || i >= str.length || dist(l[0], l[1], p[0], p[1]) >= ROAD_STEP) out.push([p[0], p[1], km]);
+    if (!l || i >= str.length || dist(l[0], l[1], p[0], p[1]) >= step) out.push([p[0], p[1], km]);
   }
   return out;
 }

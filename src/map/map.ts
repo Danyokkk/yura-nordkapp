@@ -12,6 +12,7 @@ import { palette, type Palette } from './palette.ts';
 import { Programs } from './programs.ts';
 import { ABOVE_EARTH, layers, sky, style, type Base } from './style.ts';
 import { workerUrl } from './worker.ts';
+import { icon } from '../ui/icons.ts';
 
 setWorkerUrl(workerUrl);
 
@@ -30,6 +31,8 @@ export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** pixels of the map for one pixel of the page: sharp where the chip can do it */
 const sharp = (): number => Math.min(devicePixelRatio, bare ? 1 : !lite ? 2.5 : matchMedia('(pointer: coarse)').matches ? 2 : 1.5);
 const GROUND = 'yuraGround';
+/** hills are drawn higher than they are: from far above the north looks flat */
+const HILLS = 1.5;
 
 export interface CpInfo { i: number; state: 'done' | 'next' | 'ahead'; temp: number | null }
 
@@ -55,7 +58,7 @@ export class LiveMap {
   constructor(container: HTMLElement, alt: number, cloud: number, opt: { center: LngLatLike; zoom: number; pitch: number; bearing: number }, tiles: string | null) {
     this.pal = palette(alt, cloud);
     try { const t = localStorage.getItem(GROUND); if (t) this.terrain = t === '1'; } catch { /* private mode */ }
-    this.earth = new Earth(lite, lite); this.tiles = tiles;
+    this.earth = new Earth(lite, lite || opt.zoom > 8); this.tiles = tiles; // close to the ground the planet is not on the screen yet
     this.map = new MlMap({
       container, style: style(this.pal, this.base, { tiles, small: lite, hills: false }), ...opt, locale: LOCALE,
       attributionControl: false, maplibreLogo: false, maxPitch: 78, minZoom: 1.2, maxZoom: 17.5, renderWorldCopies: false, fadeDuration: 180,
@@ -64,6 +67,8 @@ export class LiveMap {
       reduceMotion: undefined,
     });
     this.programs = new Programs(this.map);
+    const inside = this.map as unknown as { _render(t: number): unknown }, draw = inside._render.bind(this.map);
+    inside._render = (t) => { if (!this.resting || this.due) { this.due = false; return draw(t); } this.nap ||= window.setTimeout(() => { this.nap = 0; this.due = true; this.map.triggerRepaint(); }, 600); return this.map; };
     this.map.touchZoomRotate.enable();
     this.map.touchPitch.enable();
     this.loaded = new Promise((done) => {
@@ -142,6 +147,27 @@ export class LiveMap {
     }
   }
 
+  /** Signs of the road cameras along his way, only those in sight and only where there is room: closer to the ground all of them appear. */
+  setCams<T extends { id: string; lat: number; lon: number }>(list: T[], open: (c: T) => void, name: (c: T) => string): void {
+    if (!this.pin) this.map.on('moveend', () => this.pin!());
+    this.pin = () => {
+      const b = this.map.getZoom() >= 7.2 ? this.map.getBounds() : null, keep = new Set<string>(), full: [number, number, number, number][] = []; // places on the screen that are taken: half width, half height
+      if (b) for (const [i, m] of this.cps) { const p = this.map.project([R[i].lon, R[i].lat]), e = m.getElement(); full.push([p.x, p.y - 7 - e.offsetHeight / 2, e.offsetWidth / 2 + 17, e.offsetHeight / 2 + 17]); }
+      for (const c of b ? list : []) {
+        if (!b!.contains([c.lon, c.lat])) continue; const p = this.map.project([c.lon, c.lat]); if (full.some(([x, y, w, h]) => Math.abs(p.x - x) < w && Math.abs(p.y - y) < h)) continue;
+        full.push([p.x, p.y, 32, 32]); keep.add(c.id); let m = this.pins.get(c.id);
+        if (!m) {
+          const el = document.createElement('button'); el.type = 'button'; el.className = 'cam-pin'; el.innerHTML = icon('camera', 18); el.addEventListener('click', (e) => { e.stopPropagation(); open(c); });
+          this.pins.set(c.id, m = new Marker({ element: el, opacityWhenCovered: '0' }).setLngLat([c.lon, c.lat]).addTo(this.map));
+        }
+        m.getElement().setAttribute('aria-label', name(c));
+      }
+      for (const [id, m] of this.pins) if (!keep.has(id)) { m.remove(); this.pins.delete(id); }
+    };
+    this.pin();
+  }
+  private pins = new Map<string, Marker>(); private pin: (() => void) | null = null;
+
   /** A plate he stands on moves under his feet, so that both can be seen. */
   stepAside(at: [number, number]): void {
     const far = this.map.getZoom() < 4.7, p = this.map.project([at[1], at[0]]);
@@ -188,6 +214,9 @@ export class LiveMap {
     void this.loaded.then(() => { this.earth.on = b === 'winter'; this.repaint(); this.map.triggerRepaint(); });
   }
 
+  /** Under the 3D scene nobody sees the map: it goes on loading, but draws only now and then and leaves the time to the scene. */
+  rest(v: boolean): void { if (v === this.resting) return; this.resting = v; clearTimeout(this.nap); this.nap = 0; this.map.triggerRepaint(); }
+  private resting = false; private due = false; private nap = 0;
   /** The relief appears when everything else is drawn. */
   showHills(): void { if (this.hills || bare) return; this.hills = true; void this.loaded.then(() => this.repaint()); }
   /** Resolves when every tile in sight is drawn, at the latest after ms. */
@@ -206,12 +235,12 @@ export class LiveMap {
   }
   syncTerrain(): void {
     if (!this.isLoaded || !this.map.getSource('dem')) return; // while the graphics card is away the map has no sources
-    if (this.opening) return; // turning the ground on takes the graphics card a moment, never during the opening flight
+    if (this.opening || this.diving) return; // turning the ground on takes the graphics card a moment, never during the opening flight
     const wanted = (): boolean => this.terrain && !this.opening && this.base !== 'osm' && this.map.getZoom() > 7.2, want = wanted();
     if (want === !!this.map.getTerrain() || (want && this.raising)) return;
     if (!want) { this.map.setTerrain(null); return; }
     this.raising = true;
-    void this.programs.prepare(true, false).then(() => { this.raising = false; if (wanted() && !this.map.getTerrain() && this.map.getSource('dem')) this.map.setTerrain({ source: 'dem', exaggeration: 1.5 }); });
+    void this.programs.prepare(true, false).then(() => { this.raising = false; if (wanted() && !this.map.getTerrain() && this.map.getSource('dem')) this.map.setTerrain({ source: 'dem', exaggeration: HILLS }); });
   }
   private raising = false;
   /** Everything is on the screen: now what the map needs close to the ground, so that coming closer does not stop. */
@@ -223,7 +252,7 @@ export class LiveMap {
     const o = this.pads;
     if (o.top === p.top && o.right === p.right && o.bottom === p.bottom && o.left === p.left) return;
     this.pads = p;
-    if (!this.opening) this.usePads(animate);
+    if (!this.opening && !this.diving) this.usePads(animate);
   }
   private usePads(animate: boolean): void {
     if (this.again && this.landAt > performance.now()) this.again(); // a flight goes on to its goal, only with the new free space
@@ -259,6 +288,26 @@ export class LiveMap {
   fly(at: [number, number], zoom: number, pitch: number, bearing: number, ms: number): void {
     this.flight((t) => { const o = { center: [at[1], at[0]] as [number, number], zoom, pitch, bearing, padding: this.pads }; if (!t) this.map.jumpTo(o); else this.map.flyTo({ ...o, duration: t, curve: 1.42 }); }, ms);
   }
+  /** Goes to a place seen close from above, as the scene will show it. The free part of the screen is given: it belongs to the scene already. Resolves there. */
+  dive(at: [number, number], o: { zoom: number; pitch: number; bearing: number; pads: PaddingOptions }, ms: number): Promise<void> {
+    const m = this.map; this.again = null; this.diving = true; m.stop();
+    const to = { center: [at[1], at[0]] as [number, number], zoom: o.zoom, pitch: o.pitch, bearing: o.bearing, padding: o.pads };
+    if (!ms) { m.jumpTo(to); this.flatten(1); return Promise.resolve(); }
+    const from = this.height, t0 = performance.now(), step = (): void => { if (this.diving) this.flatten(from + (1 - from) * Math.min(1, (performance.now() - t0) / ms)); }; m.on('move', step);
+    return new Promise((done) => { const end = (): void => { clearTimeout(t); m.off('move', step); m.off('moveend', end); done(); }, t = setTimeout(end, ms + 700); m.on('moveend', end); if (Math.abs(m.getZoom() - o.zoom) > 1.5) m.flyTo({ ...to, duration: ms, curve: 1.3, essential: true }); else m.easeTo({ ...to, duration: ms, essential: true, easing: (k) => 1 - (1 - k) ** 3 }); });
+  }
+  /** The scene is over, the map has its own height and free space again. */
+  rise(): void { this.diving = false; this.flatten(HILLS); }
+  /** it stands where the scene needs it: nothing else may move it now */
+  get held(): boolean { return this.diving; }
+  private diving = false;
+  /** how much the hills are raised now; the scene shows them as they are */
+  private get height(): number { return (this.map.terrain as { exaggeration?: number } | null)?.exaggeration ?? HILLS; }
+  private flatten(k: number): void { const t = this.map.terrain as { exaggeration?: number } | null; if (t && t.exaggeration !== k) { t.exaggeration = k; this.map.triggerRepaint(); } }
+  /** metres from the camera to the place it looks at, and the zoom that gives such a distance */
+  get reach(): number { return this.span(0) / 2 ** this.map.getZoom(); }
+  zoomAt(dist: number): number { return Math.log2(this.span(0) / dist); }
+  private span(z: number): number { const m = this.map; return ((m.getContainer().clientHeight / 2 / Math.tan((m.getVerticalFieldOfView() * Math.PI) / 360)) * (40075016.686 * Math.cos((m.getCenter().lat * Math.PI) / 180))) / (512 * 2 ** z); }
   /** Asks for the tiles around the landing point in advance, while the globe is still on screen. */
   warm(at: [number, number], from: number, to: number): void {
     const t = this.tiles ?? (this.map.getSource('omt') as unknown as { tiles?: string[] } | undefined)?.tiles?.[0];

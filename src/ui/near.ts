@@ -1,17 +1,34 @@
 // The «Поруч» view: loads the 3D world only when it is needed, feeds it with live data, handles fingers and mouse.
 import { bare } from '../core/device.ts';
-import { on, setFollow } from '../live.ts';
+import { doing, on, pos, scene, setFollow } from '../live.ts';
 import { ahead } from './ahead.ts';
 import { $, calm, h, put } from './dom.ts';
 import { icon } from './icons.ts';
-import type { Pads, World } from '../three/world.ts';
+import { cond, roadBearing } from '../three/cond.ts';
+import type { Pads, Sight, World } from '../three/world.ts';
 
 let world: World | null = null, making: Promise<World> | null = null, canvas: HTMLCanvasElement | null = null;
-let open = false, raf = 0, was = 0;
-let feed: () => void = () => {}, turned: (open: boolean) => void = () => {};
+/** open: the scene is asked for or shown; leaving: it is on its way up to the map; turn: grows with every change of mind */
+let open = false, leaving = false, turn = 0, raf = 0, was = 0;
+let feed: () => void = () => {}, turned: (open: boolean) => void = () => {}, place: () => Promise<void> | null = () => null;
 /** the figure on the map gives the canvas away and takes it back */
 export const onNear = (f: (open: boolean) => void): void => { turned = f; };
-export const isNear = (): boolean => open;
+export const isNear = (): boolean => open && !leaving;
+/** What the map does on the way to him and back. */
+export interface Trip {
+  /** It comes down to where he is, seen along his road when that is known, and resolves there. Null: no flight now. */
+  down(at: [number, number], bearing: number | null, free: Pads): Promise<void> | null;
+  /** It looks exactly at the place of the scene; how it sees him there. */
+  meet(at: [number, number], free: Pads): Promise<Sight>;
+  /** It gets under the scene that is going up: over the same place, from the same side, not lower than so many metres. */
+  under(at: [number, number], bearing: number, dist: number, free: Pads): Sight | null;
+  /** The scene lies over it, so nobody sees it now; false: it will be seen in a moment. */
+  rest(v: boolean): void;
+  /** It is in sight again. hand: the visitor went up with his own hands, so it stays there. */
+  up(hand: boolean): void;
+}
+let trip: Trip | null = null, byHand = false, leave: () => void = () => {};
+export const nearTrip = (t: Trip, away: () => void): void => { trip = t; leave = away; };
 /** is the scene dark enough for white text */
 let dark = true, inked: () => void = () => {};
 export const nearDark = (): boolean => dark;
@@ -24,34 +41,55 @@ const ui = h('<div class="near-ui" hidden></div>'); document.querySelector('.scr
 
 /** what is real in this picture and what is drawn */
 const note = (goal: boolean, room: '' | 'fuel' | 'room'): void => {
-  const p = ui.querySelector('.near-note'); if (!p) return;
-  put(p, goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? `Погода, світло й годинник справжні, ${room === 'fuel' ? 'заправка' : 'кімната'} і їжа домальовані.` : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');
+  const p = ui.querySelector('.near-note span'); if (!p) return; const real = !goal && !room && !!world?.there; ui.toggleAttribute('data-real', real);
+  const guess = real ? world!.guess : ''; put(p, guess === 'tunnel' ? 'Юра в тунелі, там GPS не працює. Тут видно дорогу перед в’їздом.' : guess ? 'Телефон Юри мовчить, тож де машина зараз, показано приблизно. Дорога, рельєф і будинки справжні.' : real ? 'Дорога, рельєф, будинки й погода справжні, дерева та фасади домальовані.' : goal ? 'Погода й світло справжні, плато, глобус і море змодельовані.' : room ? `Погода, світло й годинник справжні, ${room === 'fuel' ? 'заправка' : 'кімната'} і їжа домальовані.` : 'Погода, світло й відстані справжні, дорога й ліс домальовані.');
 };
+/** The picture that has just been drawn, to lay it over whatever comes next. */
+function copy(cv: HTMLCanvasElement): HTMLCanvasElement { const c = h<HTMLCanvasElement>('<canvas class="near-last"></canvas>'), k = Math.min(1, 1600 / cv.width); c.width = cv.width * k; c.height = cv.height * k; c.getContext('2d')!.drawImage(cv, 0, 0, c.width, c.height); return c; }
+/** Something else comes into sight: the last picture lies over it and fades. */
+function fade(f: () => void): void {
+  if (!open || document.hidden || !canvas) { f(); return; }
+  const c = copy(canvas); box.append(c); f();
+  requestAnimationFrame(() => requestAnimationFrame(() => { c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'cubic-bezier(0.77, 0, 0.175, 1)', fill: 'forwards' }).finished.finally(() => c.remove()); }));
+}
 /** Loads three.js and the models once. */
 function make(): Promise<World> {
   return (making ??= (async () => {
-    const [{ World }, { gl, onBack }, { cond }, { lie, uncover }] = await Promise.all([import('../three/world.ts'), import('../three/gl.ts'), import('../three/cond.ts'), import('../three/thaw.ts')]);
+    const [{ World }, { gl, onBack }, { lie, uncover }] = await Promise.all([import('../three/world.ts'), import('../three/gl.ts'), import('../three/thaw.ts')]);
     const w = await World.make(); canvas = gl().domElement;
     feed = () => {
-      const c = cond(); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      const c = cond(); w.set(c, ahead(3)); ui.toggleAttribute('data-car', w.driving); ui.toggleAttribute('data-house', w.door); ui.toggleAttribute('data-outside', w.outside); note(c.goal, !w.indoor ? '' : c.fuel ? 'fuel' : 'room');
+      const g = ui.querySelector('#near-door span'), t = ui.querySelector('.near-house'); if (g) put(g, w.outside ? 'Зайти до Юри' : 'Вийти надвір'); if (t) { put(t.querySelector('b')!, c.spot ?? 'Юра тут'); put(t.querySelector('span')!, !c.spot ? '' : c.by === 'map' ? 'Юра, схоже, всередині' : 'Юра всередині'); }
       const d = w.indoor || c.sun.alt < -1.5; if (d !== dark) { dark = d; inked(); }
     };
-    on(['fix', 'weather', 'road', 'place'], () => { if (open) feed(); }); setInterval(() => { if (open) feed(); }, 20e3); onBack(() => { if (open) feed(); }); w.changed = () => { if (open) feed(); };
+    w.still = fade; w.tag = (x, y, v) => { const t = ui.querySelector<HTMLElement>('.near-house'); if (!t) return; if (t.hidden === v) t.hidden = !v; if (v) t.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`; };
+    place = () => w.locate(cond(), true); w.above = () => { byHand = true; leave(); };
+    const first = place(); // his real place loads together with the models
+    on(['fix', 'weather', 'road', 'place'], () => { if (open) feed(); }); on(['fix', 'road'], () => { if (open) photos(); }); setInterval(() => { if (open) { feed(); if (!document.hidden) photos(); } }, 20e3); onBack(() => { if (open) feed(); }); w.changed = () => { if (open) feed(); };
     { const c = cond(); lie(c.load, c.snow); }
     const inside = cond().doing === 'rest' ? w.sit().catch((e) => { console.warn(e); return w.paved; }) : w.paved; // without the room he waits at the road
     await Promise.all([w.ready, inside, Promise.race([uncover(), new Promise((r) => setTimeout(r, 5000))])]);
+    await Promise.race([first, new Promise((r) => setTimeout(r, cond().doing === 'rest' ? 6000 : 8000))]); // on a slow line he waits at a drawn road until the real one has come
     await w.warm(cond(), ahead(3));
     return (world = w);
   })().catch((e) => { making = null; throw e; }));
 }
 
-/** Buttons and fingers of the full view. */
-function controls(cv: HTMLCanvasElement): void {
+/** The note and the buttons. */
+let photos: () => void = () => {};
+function panel(): void {
   if (ui.firstChild) return;
-  ui.append(h(`<p class="near-note">Погода, світло й відстані справжні, дорога й ліс домальовані.</p>`), h(`<div class="near-acts"><button type="button" class="plate" id="near-wave">${icon('person', 20)}Помахати Юрі</button><button type="button" class="plate" id="near-sound" aria-pressed="false">${icon('sound', 20)}Звук дороги</button></div>`));
+  if (!document.documentElement.hasAttribute('data-obs')) void import('./cam.ts').then((c) => { photos = () => void c.refresh(); c.camCard(ui, () => [...(world?.at() ?? pos()), roadBearing()]); }).catch((e) => { console.warn(e); });
+  ui.append(h(`<p class="near-note"><span>Погода, світло й відстані справжні, дорога й ліс домальовані.</span><button type="button" class="near-src" aria-expanded="false">Джерела</button><small class="near-from">Знімки: Esri, Maxar, Earthstar Geographics. Дані: <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a>, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a></small></p>`), h(`<div class="near-acts"><button type="button" class="plate" id="near-wave">${icon('person', 20)}<span>Помахати<i> Юрі</i></span></button><button type="button" class="plate" id="near-door">${icon('door', 20)}<span></span></button><button type="button" class="plate" id="near-sound" aria-pressed="false">${icon('sound', 20)}<span>Звук дороги</span></button></div>`), h('<button type="button" class="near-house" hidden><b></b><span></span></button>'));
+  for (const b of [$('near-door'), ui.querySelector('.near-house')!]) b.addEventListener('click', () => { if (world) void world.go(!world.outside); });
+  const src = ui.querySelector<HTMLElement>('.near-src')!; src.addEventListener('click', () => { const v = ui.toggleAttribute('data-src'); src.setAttribute('aria-expanded', '' + v); });
   $('near-wave').addEventListener('click', () => world!.wave());
-  $('near-sound').addEventListener('click', () => { const v = world!.sound.toggle(), b = $('near-sound'); b.setAttribute('aria-pressed', '' + v); b.innerHTML = icon(v ? 'sound' : 'mute', 20) + (v ? 'Вимкнути звук' : 'Звук дороги'); });
-  // one finger or the mouse turns, two fingers or the wheel come closer
+  $('near-sound').addEventListener('click', () => { const v = world!.sound.toggle(), b = $('near-sound'); b.setAttribute('aria-pressed', '' + v); b.innerHTML = `${icon(v ? 'sound' : 'mute', 20)}<span>${v ? 'Вимкнути звук' : 'Звук дороги'}</span>`; });
+}
+/** One finger or the mouse turns, two fingers or the wheel come closer or go up. */
+let held = false;
+function controls(cv: HTMLCanvasElement): void {
+  if (held) return; held = true;
   const pts = new Map<number, [number, number]>(); let moved = 0, gap = 0;
   cv.addEventListener('pointerdown', (e) => { if (!open) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 1) moved = 0; gap = 0; });
   cv.addEventListener('pointermove', (e) => {
@@ -64,34 +102,59 @@ function controls(cv: HTMLCanvasElement): void {
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { if (!open) return; e.preventDefault(); world!.dolly(Math.exp(e.deltaY * 0.0011)); }, { passive: false });
 }
+/** what a picture costs where the processor draws everything, ms: such a computer gets as long a rest after it, or the buttons would not answer */
+let drew = 0, cost = 0;
 const frame = (t: number): void => {
   if (!open) return;
-  raf = requestAnimationFrame(frame);
-  const d = t - was, pause = bare ? 240 : calm.matches ? 90 : 0; if (d < pause || d < 0) return; // reduced motion, or the processor draws everything: a slow slideshow instead of a film
-  was = t; world?.render(d, pause);
+  raf = requestAnimationFrame(frame); if (drew) { cost += (performance.now() - drew - cost) * 0.4; drew = 0; }
+  const d = t - was, pause = bare ? Math.max(240, Math.min(2500, cost * 2)) : calm.matches ? 90 : 0; if (d < pause || d < 0) return; // reduced motion, or the processor draws everything: a slow slideshow instead of a film
+  was = t; if (bare) drew = performance.now(); world?.render(d, pause);
 };
-export const fitNear = (): void => { if (open) world?.resize(innerWidth, innerHeight, pads()); };
+/** the free part of the screen, as the scene has it now */
+let used: Pads = { left: 0, right: 0, top: 0, bottom: 0 };
+export const fitNear = (): void => { if (open && !leaving) world?.resize(innerWidth, innerHeight, (used = pads())); };
 
+/** Opens or closes the view. With a map in sight it is one flight: the map comes down to him, turns into the real place, and the camera lands beside him. */
 export async function setNear(v: boolean): Promise<void> {
-  if (v === open) return;
-  open = v; box.hidden = !v; ui.hidden = true; const doc = document.documentElement; doc.toggleAttribute('data-near', v); doc.toggleAttribute('data-wait', v && !world); // the map stays in sight until the scene is ready
-  cancelAnimationFrame(raf);
-  world?.sound.rest(!v);
-  if (!v) { if (world) { world.leave(); turned(false); } return; }
-  setFollow(true);
-  if (!world) {
-    box.querySelector('.near-load')?.remove();
-    box.append(h('<div class="near-load" role="status"><i></i><span>Збираю дорогу довкола Юри…</span></div>'));
-    try { await make(); } catch (e) {
-      console.warn(e); if (!open) return;
-      box.querySelector('.near-load')!.toggleAttribute('data-no', true); doc.dataset.wait = 'no';
-      box.querySelector('.near-load span')!.textContent = /webgl/i.test('' + e) ? 'Цей пристрій не показує 3D. Карта працює.' : 'Сцена не завантажилась. Перевірте інтернет і відкрийте «Поруч» ще раз.';
-      return;
-    }
+  const doc = document.documentElement; if (v === isNear()) return;
+  const my = ++turn, hand = byHand; byHand = false;
+  if (!v) { await close(my, hand); return; }
+  if (leaving) { leaving = false; doc.toggleAttribute('data-near', true); ui.hidden = false; world!.stay(); trip?.rest(true); void world!.go(false); return; } // it was on its way up
+  open = true; box.hidden = false; doc.toggleAttribute('data-near', true); doc.dataset.wait = ''; cancelAnimationFrame(raf); setFollow(true); // the map stays in sight until the scene is ready
+  panel(); ui.hidden = false; ui.dataset.wait = '';
+  const again = world, fly = !calm.matches && !bare; again?.begin(fly);
+  const over = trip?.down((doing() === 'rest' && scene().spot?.at) || again?.at() || pos(), again?.there && doing() !== 'rest' ? again.ahead() : null, pads()) ?? null; doc.toggleAttribute('data-dive', !!over); box.querySelector('.near-load')?.remove();
+  const load = h('<div class="near-load" role="status"><span>Збираю дорогу довкола Юри…</span><i></i></div>'); if (!again) box.append(load);
+  try { if (again) await Promise.race([place(), new Promise((r) => setTimeout(r, 8000))]); else await make(); } catch (e) {
+    console.warn(e); if (my !== turn) return;
+    load.toggleAttribute('data-no', true); doc.dataset.wait = 'no';
+    load.querySelector('span')!.textContent = /webgl/i.test('' + e) ? 'Цей пристрій не показує 3D. Карта працює.' : 'Сцена не завантажилась. Перевірте інтернет і відкрийте «Поруч» ще раз.';
+    return;
   }
-  if (!open || !world || !canvas) return;
-  turned(true); canvas.removeAttribute('style'); box.prepend(canvas); controls(canvas); ui.hidden = false; world.enter(); feed(); fitNear();
-  box.dataset.ready = ''; was = performance.now(); raf = requestAnimationFrame(frame); delete doc.dataset.wait;
+  await over; if (my !== turn || !world || !canvas) return;
+  const w = world; w.begin(fly); const real = doing() !== 'rest' ? w.there : w.outside, sight = over && real ? await trip!.meet(w.at()!, (used = pads())) : null; if (my !== turn) return;
+  w.sound.rest(false); turned(true); canvas.removeAttribute('style'); box.prepend(canvas); controls(canvas); w.enter(); feed(); fitNear();
+  const landed = w.there && fly ? w.arrive(sight, sight ? 2600 : 2200) : null;
+  // the first picture is drawn before anybody sees it, then the map turns into it
+  w.render(0); box.dataset.ready = ''; load.remove(); if (!calm.matches) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: over ? 450 : 600, easing: 'ease' });
+  was = performance.now(); raf = requestAnimationFrame(frame); delete doc.dataset.wait; delete doc.dataset.dive;
+  setTimeout(() => { if (my === turn && open && !leaving) trip?.rest(true); }, 700); // it covers the map from now on
+  if (landed) { await Promise.race([landed, new Promise((r) => setTimeout(r, 1500))]); if (my !== turn) return; } delete ui.dataset.wait;
+  await landed; if (my === turn && w.outside && !w.held) void w.go(false); // he sits inside: the camera follows him in
+}
+/** Back to the map: the camera goes up to where the map looks from, then the last picture fades away over it. */
+async function close(my: number, hand: boolean): Promise<void> {
+  const doc = document.documentElement, w = world, shown = 'ready' in box.dataset && doc.dataset.wait === undefined;
+  ui.hidden = true; w?.sound.rest(true); trip?.rest(false);
+  if (w && shown && !calm.matches && !bare) {
+    leaving = true; if (w.indoor && w.door) { await Promise.race([w.go(true), new Promise((r) => setTimeout(r, 400))]); if (my !== turn) return; } // out of the house first
+    const [b, d] = w.look(), at = w.there ? w.at() : null, s = at ? trip?.under(at, b, d, used) : null;
+    if (s) { await w.depart(s, hand ? 500 : 1300); if (my !== turn) return; }
+  }
+  leaving = false; const last = w && shown && canvas && !calm.matches ? copy(canvas) : null; cancelAnimationFrame(raf);
+  open = false; doc.toggleAttribute('data-near', false); delete doc.dataset.wait; delete doc.dataset.dive; box.querySelector('.near-load')?.remove();
+  if (last) { box.append(last); box.dataset.out = ''; void last.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease' }).finished.finally(() => { last.remove(); delete box.dataset.out; if (!open) box.hidden = true; }); } else box.hidden = true;
+  if (w) { w.leave(); turned(false); } trip?.up(hand);
 }
 /** Is the scene asked for but not shown yet? */
 export const nearComing = (): boolean => document.documentElement.dataset.wait === '' || (location.hash === '#poruch' && !open);
@@ -105,9 +168,9 @@ export function nearAhead(button: HTMLElement): void {
 /** A picture of him right now, for the share card. */
 export async function nearPhoto(w: number, h: number, p: Pads): Promise<HTMLCanvasElement | null> {
   try { await make(); } catch { return null; }
-  if (!open) { turned(true); world!.enter(); feed(); }
+  const out = open && world!.outside; if (!open) { turned(true); world!.begin(false); world!.enter(); feed(); } else if (out) { world!.begin(false); feed(); } // he is in the picture, not the house he sits in
   const c = world!.photo(w, h, p);
-  if (!open) { world!.leave(); turned(false); }
+  if (!open) { world!.leave(); turned(false); } else if (out) { world!.begin(true); feed(); }
   return c;
 }
 addEventListener('resize', fitNear);

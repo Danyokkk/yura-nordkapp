@@ -67,41 +67,105 @@ export interface GroundU {
   uLamp: { value: Vector4[] };
   /** 1: the plateau of Nordkapp instead of the road */
   uFlat: { value: number };
+  /** real roads: where he stands (metres from the centre, metres along), and 1 when the lines on them are yellow */
+  uStand: { value: Vector2 }; uYellow: { value: number };
 }
+/** What a material is for (its uniforms bring uPost, the street lamps in the scene): the drawn road, a real road, or the real ground beside it (see three/real/look.ts). */
+export interface Real { road: boolean; uniforms: Record<string, { value: unknown }>; pars: string; land: string }
 /** metres from him to the edge of the cliff */
 const EDGE = 27;
-export function groundMat(): { mat: MeshStandardMaterial; u: GroundU } {
+export function groundMat(real?: Real, shared?: GroundU): { mat: MeshStandardMaterial; u: GroundU } {
   const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 }), t = surfaces();
-  const u: GroundU = { uSnow: { value: 0.5 }, uWet: { value: 0.5 }, uGlint: { value: 1 }, uDrift: { value: 0 }, uWind: { value: new Vector2(1, 0) }, uT: { value: 0 }, uTrail: { value: new Vector2(-1, 0) }, uBlob: { value: Array.from({ length: BLOBS }, () => new Vector4()) }, uLamp: { value: Array.from({ length: 4 }, () => new Vector4()) }, uFlat: { value: 0 } };
+  if (real) { mat.defines = { ...mat.defines, REAL: '', ...(real.road ? { ROAD: '' } : {}) }; mat.customProgramCacheKey = () => (real.road ? 'real-road' : 'real-land'); } else mat.defines = { ...mat.defines, ROAD: '' };
+  const u: GroundU = shared ?? { uSnow: { value: 0.5 }, uWet: { value: 0.5 }, uGlint: { value: 1 }, uDrift: { value: 0 }, uWind: { value: new Vector2(1, 0) }, uT: { value: 0 }, uTrail: { value: new Vector2(-1, 0) }, uBlob: { value: Array.from({ length: BLOBS }, () => new Vector4()) }, uLamp: { value: Array.from({ length: 4 }, () => new Vector4()) }, uFlat: { value: 0 }, uStand: { value: new Vector2(0, 1e6) }, uYellow: { value: 0 } };
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, u, { uDepth: lying.depth, uN: { value: noiseTex() }, uSnowT: { value: t.snow }, uAsphT: { value: t.asph }, uTracks: { value: t.tracks }, uBoot: { value: t.boot }, uGrass: { value: pic('grass') } });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat;')
+    Object.assign(s.uniforms, u, real?.uniforms ?? {}, { uDepth: lying.depth, uN: { value: noiseTex() }, uSnowT: { value: t.snow }, uAsphT: { value: t.asph }, uTracks: { value: t.tracks }, uBoot: { value: t.boot }, uGrass: { value: pic('grass') } });
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat;
+#ifdef REAL
+varying vec2 vP; varying vec3 vEx, vEz; // place in the map; its axes as the eye sees them
+#ifdef ROAD
+attribute vec4 aP; attribute vec4 aRoad; varying float vH, vWorn, vBlank; varying vec3 vRx, vRz; // half width; 1 where two roads meet; 1 where no line runs in the middle, -1 on narrow roads; across and along the road
+#endif
+#endif`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+#if defined(REAL) && defined(ROAD)
+if (aP.w < 1.) { float far = max(1., length(mvPosition.xyz)); vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1. - (1. - aP.w) * (.3 + .004 * far) / far), 1.); gl_Position.z = q.z / q.w * gl_Position.w; } // small bumps of the ground do not come up through a side street
+#endif`)
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (uFlat > .5) objectNormal = vec3(0., 1., 0.);\nvLevel = objectNormal.y;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vG = uv; vWo = (modelMatrix * vec4(position, 1.)).xyz;
+#ifdef REAL
+vEx = normalize((modelViewMatrix * vec4(1., 0., 0., 0.)).xyz); vEz = normalize((modelViewMatrix * vec4(0., 0., 1., 0.)).xyz);
+#ifdef ROAD
+vP = aP.xy; vBlank = aP.z; vH = aRoad.z; vWorn = aRoad.w; vRx = vEx * aRoad.y - vEz * aRoad.x; vRz = vEx * aRoad.x + vEz * aRoad.y;
+#else
+vP = uv;
+#endif
+#endif
 if (uFlat > .5) { // level snow up to the edge of the cliff, then nothing: the sea lies far below
   float edge = ${EDGE.toFixed(1)} + 2.2 * sin(vWo.x * .09 + 1.) + 1.1 * sin(vWo.x * .27), far = smoothstep(5., 14., length(vWo.xz));
   float y = ${PLATEAU.toFixed(3)} + far * (.16 * sin(vWo.x * .31 + 1.) * sin(vWo.z * .27) + .3 * smoothstep(0., -60., vWo.z)) - max(0., vWo.z - edge) * 16.;
   transformed.y += y - vWo.y; vWo.y = y; }`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uSnow, uWet, uGlint, uDrift, uT, uDepth; uniform vec2 uWind, uTrail; uniform vec4 uBlob[${BLOBS}], uLamp[4]; uniform sampler2D uN, uSnowT, uAsphT, uTracks, uBoot, uGrass; float gSnow, gRough, gAo; vec2 gSlope;`)
+varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uSnow, uWet, uGlint, uDrift, uT, uDepth; uniform vec2 uWind, uTrail; uniform vec4 uBlob[${BLOBS}], uLamp[4]; uniform sampler2D uN, uSnowT, uAsphT, uTracks, uBoot, uGrass; float gSnow, gRough, gAo; vec2 gSlope;
+#ifdef REAL
+varying vec2 vP; varying vec3 vEx, vEz; float gLand; vec2 gLandSlope; uniform vec2 uStand; uniform float uYellow;
+#ifdef ROAD
+varying float vH, vWorn, vBlank; varying vec3 vRx, vRz; float gWall = 0.;
+#endif
+${real?.pars ?? ''}
+#endif`)
       .replace('#include <color_fragment>', `
-{ vec2 g = vG; float a = abs(g.x), n = texture2D(uN, g * vec2(.045, .021875)).r, st = texture2D(uN, g * vec2(.42, .01875)).g, fine = texture2D(uN, g * vec2(.37, .36875)).g, few = smoothstep(.0, .14, uDepth);
+#ifdef ROAD
+{ vec2 g = vG; float mid = abs(g.x);
+#ifdef REAL
+  float worn = max(vWorn, 0.), kerb = clamp(-vWorn, 0., 1.); // packed snow where roads meet; the strip beside the asphalt of a bridge
+  bool one = vBlank < -.65 || vH < 2.95; float shut = vBlank < 0. ? clamp((-vBlank - (vBlank < -.65 ? 1. : 0.)) / .3, 0., 1.) : 0.; // a narrow road: everybody drives in the middle, also where it gets wider before a greater one
+  float a = mid - vH + 3.6, centre = one ? 0. : (vH - .35) * .5, wayOff = smoothstep(45., 260., length(vViewPosition)), broadly = texture2D(uN, vP * .0061).b - .5; // everything below counts from the edge of a road that is 3.6 m wide on each side
+#else
+  float a = mid, centre = 1.75;
+#endif
+  float n = texture2D(uN, g * vec2(.045, .021875)).r, st = texture2D(uN, g * vec2(.42, .01875)).g, fine = texture2D(uN, g * vec2(.37, .36875)).g, few = smoothstep(.0, .14, uDepth);
   if (uFlat > .5) a = 30. + abs(vWo.x);
-  float off = smoothstep(3.35, 3.95, a + (n - .5) * .9), lane = abs(a - 1.75), lq = (lane - .78) / .34, tr = exp(-lq * lq);
-  float cov = (n - .5) * .9 + (st - .5) * .9 + (smoothstep(2.4, 3.6, a) * .55 + exp(-a * a * 5.) * .3) * few - (1. - few) * .8 + (uSnow - .5) * 1.5 - tr * (.95 - uSnow * .5);
+  float off = smoothstep(3.35, 3.95, a + (n - .5) * .9), lane = abs(mid - centre), lq = (lane - .78) / .34, tr = exp(-lq * lq);
+#ifdef REAL
+  if (vBlank > -.65) tr *= one ? smoothstep(2.95, 2.75, vH) : smoothstep(2.95, 2.995, vH); // where a road changes from one to the other the tracks scatter
+  float cov = (n - .5) * .7 + (st - .5) * .55 + broadly * .9 + (smoothstep(2.4, 3.6, a) * .55 + exp(-mid * mid * 5.) * .3) * few - (1. - few) * .8 + (uSnow - .5) * 1.5 - tr * (.95 - uSnow * .5);
+  // where roads meet, cars turn in every direction: no single tracks, packed snow without an edge, the same on both roads
+  vec4 pn = texture2D(uN, vP * .07); cov = mix(cov, (pn.g - .5) * .8 + (pn.r - .5) * .9 + broadly * .9 + .3 * few - (1. - few) * .8 + (uSnow - .5) * 1.5, worn); off *= 1. - worn * (1. - shut); tr *= 1. - worn;
+  gSnow = max(off, mix(smoothstep(-.12, .40, cov) * mix(.55, 1., smoothstep(.2, .8, cov)), clamp(uSnow * 1.1 - .12 + broadly * .5, .06, .8) * few, .72 * wayOff)); // from far away the tracks melt into one grey
+#else
+  float cov = (n - .5) * .9 + (st - .5) * .9 + (smoothstep(2.4, 3.6, a) * .55 + exp(-mid * mid * 5.) * .3) * few - (1. - few) * .8 + (uSnow - .5) * 1.5 - tr * (.95 - uSnow * .5);
   gSnow = max(off, smoothstep(-.06, .34, cov) * mix(.55, 1., smoothstep(.2, .8, cov)));
+#endif
   // snow that the wind drags over the road in thin tongues
   vec2 wv = vec2(dot(g, uWind), dot(g, vec2(-uWind.y, uWind.x)));
   float dr = texture2D(uN, vec2(wv.x * .05 - uT * .30, wv.y * .42)).r * texture2D(uN, vec2(wv.x * .017 - uT * .17, wv.y * .11 + .4)).r;
   gSnow = max(gSnow, smoothstep(.2, .52, dr) * uDrift * .62);
   // the surface close up
   vec4 s1 = texture2D(uSnowT, g / ${SNOW_M.toFixed(6)}), s2 = texture2D(uSnowT, g.yx / ${(320 / 29).toFixed(6)}), as = texture2D(uAsphT, g / ${ASPH_M.toFixed(6)});
-  float bank = smoothstep(3.75, 4.5, a) * smoothstep(8.5, 6., a) * (g.x < 0. ? smoothstep(6., 12., abs(g.y - ${SPOT.toFixed(1)})) : 1.);
+  float bank = smoothstep(3.75, 4.5, a) * smoothstep(8.5, 6., a);
+#ifdef REAL
+  bank *= (g.x < 0. ? smoothstep(6., 12., abs(g.y - uStand.y)) : 1.) * (1. - worn) * (1. - kerb);
+#else
+  bank *= g.x < 0. ? smoothstep(6., 12., abs(g.y - ${SPOT.toFixed(1)})) : 1.;
+#endif
   vec4 s3 = texture2D(uSnowT, g / ${(320 / 267).toFixed(6)}); gSnow = clamp(gSnow + (s3.z - .42) * 1.1 * gSnow * (1. - gSnow) * 4. * (1. - off), 0., 1.);
-  vec2 q = (g - vec2(${TRAMPLE.d.toFixed(2)}, ${(SPOT + TRAMPLE.z).toFixed(2)})) / ${TRAMPLE.size.toFixed(1)}; vec4 tk = vec4(.5, .5, 1., 0.);
+#ifdef REAL
+  vec2 q = (g - uStand) / ${TRAMPLE.size.toFixed(1)} + vec2(${((-5.15 - TRAMPLE.d) / TRAMPLE.size).toFixed(4)}, ${(-TRAMPLE.z / TRAMPLE.size).toFixed(4)});
+#else
+  vec2 q = (g - vec2(${TRAMPLE.d.toFixed(2)}, ${(SPOT + TRAMPLE.z).toFixed(2)})) / ${TRAMPLE.size.toFixed(1)};
+#endif
+  vec4 tk = vec4(.5, .5, 1., 0.);
   if (uTrail.x < 0.) { if (q.x > 0. && q.x < 1. && q.y > 0. && q.y < 1.) tk = texture2D(uTracks, q); }
-  else { float back = mod(uTrail.x - g.y, 320.), cell = g.y / ${(320 / 470).toFixed(6)}, sd = mod(floor(cell), 2.) * 2. - 1.; vec2 b = vec2((g.x - uTrail.y) - sd * .1, (fract(cell) - .5) * ${(320 / 470).toFixed(6)}) / .4 * vec2(sd, 1.) + .5;
+  else {
+#ifdef REAL
+    float back = uTrail.x - g.y;
+#else
+    float back = mod(uTrail.x - g.y, 320.);
+#endif
+    float cell = g.y / ${(320 / 470).toFixed(6)}, sd = mod(floor(cell), 2.) * 2. - 1.; vec2 b = vec2((g.x - uTrail.y) - sd * .1, (fract(cell) - .5) * ${(320 / 470).toFixed(6)}) / .4 * vec2(sd, 1.) + .5;
     if (back > .12 && back < 70. && b.x > 0. && b.x < 1. && b.y > 0. && b.y < 1.) { tk = texture2D(uBoot, b); tk.x = .5 + (tk.x - .5) * sd; tk.a = .4; } }
   float road = (1. - off) * .72, pk = 1. - .75 * tk.a;
   gSlope = mix((as.xy - .5) * 2.4 * .5, ((s1.xy - .5) * 2.4 * .55 * (1. - road) * pk + (s2.yx - .5) * 2.4 * .27 * off * pk + (s3.xy - .5) * 2.4 * .95 * bank), gSnow) + (tk.xy - .5) * 3.2 * .8 * gSnow;
@@ -109,8 +173,12 @@ varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uS
   for (int i = 0; i < ${BLOBS}; i++) { vec4 b = uBlob[i]; if (b.z <= 0.) continue; vec2 e = (vWo.xz - b.xy) / b.zw; float d = dot(e, e); gAo *= 1. - .66 * exp(-d * (.55 + d * .8)); }
   vec3 asph = mix(vec3(.016, .018, .021), vec3(.135, .134, .136), as.z * as.z) * (.7 + .75 * as.w) * mix(1.3, .62, uWet);
   asph = mix(asph, vec3(.17, .175, .18), (1. - uWet) * .4 * n);
-  float dash = step(fract(g.y / 12.), .28) * smoothstep(.09, .06, a), edge = smoothstep(.07, .045, abs(a - 3.2)) * step(fract(g.y / 3.), .72);
-  asph = mix(asph, vec3(.6), max(dash, edge) * (.25 + .7 * st) * (.55 + .45 * as.z));
+  float dash = step(fract(g.y / 12.), .28) * smoothstep(.09, .06, mid) * step(.01, centre), edge = smoothstep(.07, .045, abs(a - 3.2)) * step(fract(g.y / 3.), .72);
+  vec3 paint = vec3(.6);
+#ifdef REAL
+  dash *= step(vBlank, .02); edge *= step(.01, centre); if (uYellow > .5) paint = mix(paint, vec3(.62, .40, .045), step(mid, .3));
+#endif
+  asph = mix(asph, paint, max(dash, edge) * (.25 + .7 * st) * (.55 + .45 * as.z));
   float dirt = exp(-max(0., a - 3.3) / .75) * .55 * (1. - uSnow * .55) * (.45 + fine) + (1. - off) * .2;
   vec3 sn = mix(vec3(.85, .89, .94), vec3(.40, .385, .37), clamp(dirt, 0., .72)) * (.95 + .09 * n);
   float bare = 0.; vec3 soil = vec3(0.); gRough = mix(.86, .5, tr * road);
@@ -122,12 +190,20 @@ varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uS
     grass = grass * 2. / (1. + 1.5 * grass) * mix(vec3(.80, .92, .70), vec3(1.16, 1.0, .84), smoothstep(.3, .7, spot)) * (.72 + .5 * tuft) * mix(1., .66, uWet);
     grass *= mix(vec3(1.12, 1.03, .92), vec3(.50, .55, .46), smoothstep(.42, .74, field * .7 + spot * .3)); // heather, moss, hollows
     // gravel along the asphalt and in the lay-by, with puddles when it is wet
-    float bay = g.x < 0. ? smoothstep(12.5, 8., abs(g.y - ${SPOT.toFixed(1)}) + (n - .5) * 4.) * smoothstep(8.1, 6.7, a + (spot - .5) * 2.6 + (tuft - .5)) : 0., grit = max(smoothstep(5.1, 4.1, a + (n - .5) * 1.5 + (fine - .5) * .8), bay);
+#ifdef REAL
+    float bay = 0.;
+#else
+    float bay = g.x < 0. ? smoothstep(12.5, 8., abs(g.y - ${SPOT.toFixed(1)}) + (n - .5) * 4.) * smoothstep(8.1, 6.7, a + (spot - .5) * 2.6 + (tuft - .5)) : 0.;
+#endif
+    float grit = max(smoothstep(5.1, 4.1, a + (n - .5) * 1.5 + (fine - .5) * .8), bay);
     vec4 g2 = texture2D(uAsphT, g.yx * .390625); float peb = max(as.z, g2.z * .92), low = texture2D(uN, g * vec2(.19, .1875) + .11).r * .62 + texture2D(uN, g * vec2(.53, .53125) + .4).r * .38 + (peb - .5) * .05, pud = uWet * bay * smoothstep(.66, .70, low) * smoothstep(.9, 1., off) * smoothstep(.972, .99, vLevel); // water lies only where it is level
     vec3 grav = mix(vec3(.028, .025, .021), vec3(.27, .25, .225), peb * peb) * (.62 + .55 * fine) * mix(1., .55, uWet) * mix(1., .5, uWet * bay * smoothstep(.52, .67, low));
     float left = .012 + .15 * smoothstep(.36, .82, spot) + .055 * tuft + mix(.085 * hb, .05 * peb + .07 * fine, grit) + .03 * s1.z - .10 * smoothstep(.35, .85, broad) * smoothstep(6., 10., a) - uDepth * (1. + 2.2 * bank);
     bare = off * max(smoothstep(-.014, .016, left), 1. - smoothstep(.0, .025, uDepth));
     grit *= smoothstep(.0, .35, 1. - smoothstep(.30, .72, hb) * (1. - bay * .8) * smoothstep(3.9, 4.7, a)); soil = mix(mix(grass, grav, grit), vec3(.020, .021, .022), pud);
+#ifdef REAL
+    grit = mix(grit, .4, kerb); soil = mix(soil, vec3(.21, .206, .196) * (.7 + .55 * fine) * (.75 + .5 * n) * mix(1., .6, uWet), kerb);
+#endif
     sn = mix(sn, sn * vec3(.80, .81, .82), smoothstep(-.07, .0, left) * (1. - few * .5)); // the last snow is thin and grey at its edges
     float k = bare * gSnow, sh = 1.; for (int i = 0; i < ${BLOBS}; i++) { vec4 b = uBlob[i]; if (b.z <= 0.) continue; vec2 e = (vWo.xz - b.xy) / b.zw; float d = dot(e, e); sh *= 1. - .6 * exp(-d * (.55 + d * .8)); }
     gAo = mix(gAo, mix(1., .72, smoothstep(.05, .0, left) * (1. - pud)) * mix(.62, 1., mix(hb, peb, grit)) * sh, k);
@@ -135,14 +211,39 @@ varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uS
     gRough = mix(gRough, mix(mix(.95, mix(.9, .55, uWet), grit), .06, pud), bare);
   }
   diffuseColor.rgb *= mix(asph, mix(sn, soil, bare), gSnow);
-  gRough = mix(mix(.72, .17, uWet * (.5 + .5 * n)), gRough, gSnow); gSnow *= 1. - bare; }`)
+  gRough = mix(mix(.72, .17, uWet * (.5 + .5 * n)), gRough, gSnow); gSnow *= 1. - bare;
+#ifdef REAL
+  vec3 face = cross(dFdx(vWo), dFdy(vWo)); vec2 wx = vec2(dFdx(g.y), 0.), wy = vec2(dFdy(g.y), 0.); gWall = step(.5, kerb) * step(4.64, a) * step(abs(face.y), .4 * length(face));
+  if (gWall > .5) { // the side of a bridge: an upright strip of concrete, its lower part stands back in the shade
+    float down = clamp((a - 4.65) / .03, 0., 1.), cap = few * smoothstep(.13, .07, down + (fine - .5) * .06), low = smoothstep(.40, .44, down);
+    vec3 beton = vec3(.30, .295, .28) * (.74 + .5 * textureGrad(uN, vec2(g.y * .043, down * .21), wx * .043, wy * .043).g) * (.86 + .28 * textureGrad(uN, vec2(g.y * .53, down * .037), wx * .53, wy * .53).r) * mix(1., .72, uWet) * mix(1., .34, low);
+    diffuseColor.rgb = mix(beton, sn, cap); gSnow = cap; gRough = .88; gSlope = vec2(0.); gAo = mix(1., .8, low);
+  }
+#endif
+  }
+#endif
+${real?.land ?? ''}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <lights_fragment_begin>', LIGHTS)
       .replace('#include <normal_fragment_maps>', `
-{ vec3 tx = normalize((viewMatrix * vec4(1., 0., 0., 0.)).xyz), tz = normalize((viewMatrix * vec4(0., 0., 1., 0.)).xyz); normal = normalize(normal - (tx * gSlope.x + tz * gSlope.y) * smoothstep(140., 20., length(vViewPosition))); }`)
+#ifdef REAL
+{ float soft = smoothstep(140., 20., length(vViewPosition)); vec3 b = (vEx * gLandSlope.x + vEz * gLandSlope.y) * gLand;
+#ifdef ROAD
+  vec3 upright = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+  b += (vRx * gSlope.x + vRz * gSlope.y) * (1. - gLand); if (gWall > .5) normal = normalize(upright);
+#endif
+  normal = normalize(normal - b * soft); }
+#else
+{ vec3 tx = normalize((viewMatrix * vec4(1., 0., 0., 0.)).xyz), tz = normalize((viewMatrix * vec4(0., 0., 1., 0.)).xyz); normal = normalize(normal - (tx * gSlope.x + tz * gSlope.y) * smoothstep(140., 20., length(vViewPosition))); }
+#endif`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 reflectedLight.indirectDiffuse *= mix(vec3(.55, .70, .92) * gAo, vec3(1.), gAo); reflectedLight.indirectSpecular *= gAo * gAo; reflectedLight.directDiffuse *= .7 + .3 * gAo;
-for (int i = 0; i < 4; i++) { vec4 b = uLamp[i]; if (b.w <= 0.) continue; float dz = mod(vG.y - b.z + 160., 320.) - 160.; vec2 e = vec2(vG.x - b.x, dz); float h2 = b.y * b.y, r2 = dot(e, e) + h2; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * smoothstep(16., 6., length(e)); }`)
+#ifdef REAL
+for (int i = 0; i < 4; i++) { vec4 b = uPost[i]; if (b.w <= 0.) continue; vec3 e = b.xyz - vWo; float h2 = e.y * e.y, r2 = dot(e, e); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * smoothstep(16., 6., length(e.xz)); }
+reflectedLight.directDiffuse += diffuseColor.rgb * gLamp * (.5 + .5 * gAo);
+#else
+for (int i = 0; i < 4; i++) { vec4 b = uLamp[i]; if (b.w <= 0.) continue; float dz = mod(vG.y - b.z + 160., 320.) - 160.; vec2 e = vec2(vG.x - b.x, dz); float h2 = b.y * b.y, r2 = dot(e, e) + h2; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * smoothstep(16., 6., length(e)); }
+#endif`)
       .replace('#include <opaque_fragment>', `
 { // single crystals that catch the light and change as the eye moves
   vec3 vd = normalize(vViewPosition); float w = texture2D(uN, vG * 3.1 + vd.xy * .35).a * texture2D(uN, vG * 4.7 - vd.yx * .5).a;
@@ -301,11 +402,20 @@ vUp = uv.y; vAt = instanceMatrix[3].xz; { float ph = vAt.x * 1.3 + vAt.y * .9, k
         arm.rotation.z = -1.42; arm.position.y = 7.35; head.rotation.z = -1.5; head.position.set(1.75, 7.64, 0); lens.rotation.z = -1.5; lens.position.set(1.82, 7.57, 0); lens.scale.set(0.6, 1, 0.8);
         o.add(pole, arm, head, lens); o.position.set(x, y, z + k * L);
         const g = glow(3.4, '#ffd9ab'); g.position.set(1.95, 7.5, 0); o.add(g); this.glows.push(g);
-        this.root.add(o); this.posts.push(o);
+        this.root.add(o); this.posts.push(o); this.lampO ??= o;
       }
       this.lamps.push(new Vector3(x + 1.95, y + 7.5, z)); this.gm.u.uLamp.value[this.lamps.length - 1].set(d + 1.95, 7.3, z, 0);
     }
   }
+  /** A tree, rock or pole of the forest for somebody else; its material moves in the wind and carries the snow of today. */
+  prop(name: string): Mesh | null { const m = this.props?.get(name) ?? null; if (m && /spruce|birch/.test(name)) this.windy(m.material as MeshStandardMaterial); return m; }
+  private lampO: Group | null = null;
+  /** One more street lamp for somebody else; it burns together with mine. Its arm points to +X, the road. */
+  lantern(): Group | null { const o = this.lampO?.clone() ?? null; o?.traverse((x) => { x.visible = true; }); return o; }
+  /** One more sign with the distances, seen by those who go along +Z. */
+  signpost(): Group | null { const a = this.props?.get('road_sign'), f = this.sign; if (!a || !f) return null; const g = new Group(), o = new Group(), s = a.clone(); s.castShadow = true; o.add(s, f.clone()); o.rotation.y = Math.PI - 0.2; g.add(o); return g; }
+  /** what bends the trees in the wind */
+  get breeze(): { value: number } { return this.sway; }
   private props: Map<string, Mesh> | null = null; private woods: { m: InstancedMesh; all: number; tree: 'spruce' | 'birch' }[] = []; private woodG: Group | null = null; private grown = [1, 1];
   /** The trees behind the road of the filling station, which has a ground of its own. */
   wood(): Group {

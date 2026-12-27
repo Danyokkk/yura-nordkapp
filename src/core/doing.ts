@@ -13,8 +13,8 @@ export type Room = (typeof ROOMS)[number];
 
 /** at: when the picture was taken, unix ms; sure: 0..1 */
 export interface Look { at: number; act: Act; room: Room; sure: number }
-/** The nearest place on the map where people sit down; m: metres to it */
-export interface Spot { kind: 'fuel' | 'shop' | 'cafe' | 'hotel'; name: string | null; m: number }
+/** The nearest place on the map where people sit down; m: metres to it; at: its latitude and longitude */
+export interface Spot { kind: 'fuel' | 'shop' | 'cafe' | 'hotel'; name: string | null; m: number; at?: [number, number] }
 
 export const ACT_MS = 25 * MIN; // a picture tells what he does for this long
 export const ROOM_MS = 75 * MIN; // and where he sits for this long, if he has not moved

@@ -1,10 +1,12 @@
-// «Поруч»: the road where Yura is, rebuilt from live data. Real light, weather, stars and aurora; the forest is drawn from imagination.
+// «Поруч»: the place where Yura is, rebuilt from live data. Real ground, road, houses, light, weather, stars and aurora. Until the place has come, a drawn road stands in for it.
 import {
   Color, DirectionalLight, FogExp2, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, SpotLight, Sphere, Ray, Raycaster, BoxGeometry,
   Vector2, Vector3, AnimationMixer, CanvasTexture, SRGBColorSpace, type AnimationAction, type Sprite, type WebGLRenderer,
 } from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { bare } from '../core/device.ts';
+import { closely } from '../data/api.ts';
+import { tilesAddress } from '../data/geo.ts';
 import type { Ahead } from '../ui/ahead.ts';
 import type { Cond } from './cond.ts';
 import { Breath, Fall, beam, glow } from './fall.ts';
@@ -13,16 +15,26 @@ import { best, gl, lite, meshes, model, plateUv } from './gl.ts';
 import { L as TILE, Land, SPOT, ground, roadX, roadY, slopeX, slopeY, tile } from './land.ts';
 import { noiseTex } from './noise.ts';
 import { prepare, task } from './prepare.ts';
+import { smooth } from '../core/frame.ts';
+import { homeU } from './real/homes.ts';
+import { Place, type How } from './real/place.ts';
 import { Sky, SkyLight, dir, lightOf, type Light } from './sky.ts';
 import { lie, thawCar, uncover } from './thaw.ts';
 import { AIM, HOME, MIRRORED, REACH, ROAD, Station } from './station.ts';
 import { Sound } from './sound.ts';
 import { SEATED, cardOf, poseOf, theYura } from './yura3d.ts';
 
-const LANE = 1.8;
+const LANE = 1.8, UP = new Vector3(0, 1, 0);
 type Mode = 'stand' | 'walk' | 'car' | 'rest';
-interface Car { root: Group; wheels: Object3D[]; z: number; v: number; dir: 1 | -1; on: boolean; glows: Sprite[]; tails: Sprite[]; beams: MeshStandardMaterial[]; look: boolean }
+interface Car { root: Group; wheels: Object3D[]; z: number; v: number; dir: 1 | -1; /** overtakes on the left lane */ left: boolean; on: boolean; glows: Sprite[]; tails: Sprite[]; beams: MeshStandardMaterial[]; look: boolean }
 export interface Pads { left: number; right: number; top: number; bottom: number }
+/** How the map looks at him: compass degrees, degrees from straight down, metres from its camera to him; sat: it shows the satellite picture without snow. */
+export interface Sight { bearing: number; pitch: number; dist: number; sat: boolean }
+/** the lens of the map, degrees; how high the camera stays above the trees on the way, radians; how large he stands on the map, points for a metre (see SHOT in pin.ts) */
+const MAPLENS = 36.87, OVER = 0.55, MARK = { car: 42.2, one: 77 };
+const rad = (d: number): number => (d * Math.PI) / 180, cubic = (t: number): number => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+/** the same angle, less than half a turn away from another one */
+const beside = (a: number, b: number): number => b + ((((a - b + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
 
 /** what this machine managed today, so the next opening is smooth from the start */
 function paceWas(): number { try { const [n, t] = (localStorage.getItem('yuraPace') ?? '').split(' ').map(Number); return t > Date.now() - 864e5 && n > 0 && n < 4 ? n : 0; } catch { return 0; } }
@@ -51,9 +63,19 @@ export class World {
   private c: Cond | null = null; private L: Light | null = null;
   /** the filling station where he sits down; loaded the first time he does */
   private inn: Station | null = null; private seat: Promise<void> | null = null; private seated = false;
+  /** the real place around him; null until it has come, in places nobody has measured and at the end of the way */
+  private real: Place | null = null; private coming: Promise<void> | null = null; private tryAt = 0; private rows: Ahead[] = [];
+  /** sun and wind as on the map; the scene turns away from it with the road */
+  private sun0 = new Vector3(0, 1, 0); private wind0 = new Vector3();
+  /** 0..1: how dark it is; how thick the air is; half the width of the square that has shadows, metres */
+  private dark = 0; private haze = 0.0024; private shade = 13;
   /** the way is done: the plateau, the globe, no traffic */
   private goal = false; private flapAt = 2;
   private T = SPOT; private v = 0; private mode: Mode = 'stand'; private t = 0; private wind = new Vector3();
+  /** On the way between the map and him: where its camera stands (yaw, pitch, distance), where the way ends, and the line along the road it keeps to while trees are near. */
+  private trip: { map: number[]; end: number[]; axis: number; t: number; ms: number; up: boolean; done: () => void } | null = null;
+  /** 1: he is as large as on the map, 0: as large as he is; the map showed the satellite picture; how much of the house between him and the camera has to be avoided */
+  private big = 0; private sat = false; private tight = 1e3;
   // camera: angles around him, the values follow the wanted ones
   private yaw = 0; private pitch = 0; private zoom = 0; private toYaw = 0; private toPitch = 0; private toZoom = 0; private touched = false; private target = new Vector3(0, 1.1, 0);
   private W = 1; private H = 1; private px = 1; private slow = paceWas(); private pads: Pads = { left: 0, right: 0, top: 0, bottom: 0 };
@@ -87,26 +109,44 @@ export class World {
     })().catch((e) => { this.seat = null; throw e; }));
   }
   /** What programs depend on: where the picture goes and which light throws the shadow. */
-  private into(lamp = this.lamp.castShadow, sun = this.sun.castShadow): (f: () => void) => void {
+  private into(lamp = this.lamp.castShadow, sun = this.sun.castShadow, film = this.level(this.slow).film): (f: () => void) => void {
     return (f) => {
-      const r = this.r, was = r.getRenderTarget(), L = this.lamp, S = this.sun, l = L.castShadow, d = S.castShadow; r.setRenderTarget(this.film && this.level(this.slow).film ? this.film.target : null); L.castShadow = lamp; S.castShadow = sun;
+      const r = this.r, was = r.getRenderTarget(), L = this.lamp, S = this.sun, l = L.castShadow, d = S.castShadow; r.setRenderTarget(this.film && film ? this.film.target : null); L.castShadow = lamp; S.castShadow = sun;
       try { f(); } finally { L.castShadow = l; S.castShadow = d; r.setRenderTarget(was); }
     };
   }
   /** Everything for the first picture. In the room nothing of the road is in sight: it follows in `spare`. */
   private async programs(): Promise<void> {
-    const rest = this.mode === 'rest'; await prepare(this.scene, this.cam, { as: this.into(), skip: (o) => (rest ? !o.visible : o === this.land.cape && !this.goal) });
+    const rest = this.mode === 'rest'; await prepare(this.scene, this.cam, { as: this.into(), skip: (o) => (rest ? !o.visible : (o === this.land.cape && !this.goal) || o === this.inn?.root || (o === this.land.root && !o.visible)) });
     if (!this.mine) await prepare(this.yura.root, this.cam, { scene: this.scene, as: this.into() });
     if (this.film && this.level(this.slow).film) await this.film.prepare();
   }
-  /** While he sits, the road gets ready behind his back: he may leave any minute. */
+  /** While he sits, the road gets ready behind his back: he may leave any minute, and the visitor may want to see the house from outside. */
   private road = false; private out: [boolean, boolean] = [true, false];
   private spare(): void {
     if (this.road || this.mode !== 'rest') return;
-    this.road = true; setTimeout(() => { prepare(this.scene, this.cam, { as: this.into(...this.out), skip: (o) => o === this.land.cape, gap: 60 }).catch(() => {}); }, 5000);
+    this.road = true; setTimeout(() => { void (async () => {
+      if (!this.real) await this.locate(this.c!, true); await prepare(this.scene, this.cam, { as: this.into(...this.out), skip: (o) => o === this.land.cape || o === this.inn?.root || (!!this.real && o === this.land.root), gap: 60 });
+    })().catch(() => {}); }, 2500);
   }
-  /** The first state of the scene, before anybody sees it. */
-  async warm(c: Cond, rows: Ahead[]): Promise<void> { const e = this.r.toneMappingExposure; this.set(c, rows); this.r.toneMappingExposure = e; await this.programs(); }
+  /** The first state of the scene, before anybody sees it. When he sits in a house that is on the map, it begins in front of that house. */
+  async warm(c: Cond, rows: Ahead[]): Promise<void> { const e = this.r.toneMappingExposure; this.set(c, rows); this.begin(true); if (this.outdoors) this.set(c, rows); this.r.toneMappingExposure = e; await this.programs(); }
+
+  // ------------------------------------------------------------ the house he sits in
+  /** One looks at it from outside. */
+  private outdoors = false; private wasOut = false; private house: ReturnType<Place['house']> = null;
+  /** Is it on the map, so that one can go out and look at it? */
+  get door(): boolean { return this.seated && !!this.real && !!this.house && this.c?.doing === 'rest'; }
+  get outside(): boolean { return this.outdoors; }
+  /** Where the next look begins: in front of the house, or at his table. */
+  begin(out: boolean): void { this.outdoors = out && this.door; }
+  /** Through the door, while the last picture fades. */
+  go(out: boolean): Promise<void> {
+    if (out === this.outdoors || (out && !this.door)) return Promise.resolve();
+    return new Promise((done) => this.cut(() => { this.outdoors = out && this.door; this.changed(); done(); }));
+  }
+  /** where his house is on the screen, points from the top left corner; false: it is not in sight */
+  tag: (x: number, y: number, on: boolean) => void = () => {};
 
   // ------------------------------------------------------------ models
   private async loadCars(): Promise<void> {
@@ -119,7 +159,7 @@ export class World {
       const glows: Sprite[] = [], tails: Sprite[] = [];
       for (const x of [0.62, -0.62]) { const a = glow(1.5, '#fff4e2'); a.position.set(x, 0.7, 2.36); const b = glow(0.8, '#ff2a18'); b.position.set(x * 1.05, 0.8, -2.28); glows.push(a); tails.push(b); }
       root.add(o, ...glows, ...tails); root.visible = false; this.scene.add(root);
-      return { root, wheels, z: 0, v: 20, dir: 1, on: false, glows, tails, beams, look: false };
+      return { root, wheels, z: 0, v: 20, dir: 1, left: false, on: false, glows, tails, beams, look: false };
     };
     this.hero = make('#ffffff');
     this.driver();
@@ -153,26 +193,87 @@ export class World {
   get driving(): boolean { return this.mode === 'car'; }
   get indoor(): boolean { return this.mode === 'rest'; }
 
+  // ------------------------------------------------------------ the real place
+  private get how(): How { return this.mode === 'rest' ? 'stand' : this.mode; }
+  /** Something else comes into sight at once: a new place, another part of the road. The page may lay the last picture over it and let it fade. */
+  still: (f: () => void) => void = (f) => f();
+  private jobs: (() => void)[] = [];
+  /** after the picture that is being drawn now */
+  private cut = (f: () => void): void => { if (this.mine) this.jobs.push(f); else f(); };
+  /** Goes to the place where he is. Until it has come he is on the drawn road. Null: nothing has to be loaded. */
+  locate(c: Cond, anyway = false): Promise<void> | null {
+    if (c.goal && (!this.real || this.summit)) { if (this.real) this.drop(); return null; }
+    if (c.doing === 'rest' && !this.real && !anyway) return this.coming; // in the room nothing of it is in sight
+    const wish = (tiles: string) => ({ lat: c.lat, lon: c.lon, head: c.heading, how: (c.doing === 'car' ? 'car' : c.doing === 'walk' ? 'walk' : 'stand') as How, at: c.at, tiles, norway: c.land ? c.land === 'no' : c.lat > 69.4, ahead: closely });
+    if (this.real?.fix(wish('')) || this.coming || performance.now() < this.tryAt) return this.coming;
+    this.coming = (async () => {
+      const w = wish(c.tiles ?? (await tilesAddress())), p = new Place(w, this.land); p.cut = this.cut;
+      try {
+        await Promise.race([p.start(w).then(() => this.land.ready).then(() => p.fill()), new Promise((_, no) => setTimeout(() => no(Error('the place takes too long')), 60e3))]);
+        await prepare(p.root, this.cam, { scene: this.scene, as: this.into(), gap: this.mine ? 12 : 0 });
+      } catch (e) { p.dispose(); throw e; }
+      if (this.goal) { p.dispose(); return; }
+      await new Promise<void>((r) => this.cut(() => { this.move(p); r(); }));
+    })().catch((e) => { console.warn(e); this.tryAt = performance.now() + 45e3; }).finally(() => { this.coming = null; });
+    return this.coming;
+  }
+  /** The place has served its time. */
+  private drop(): void { this.real?.dispose(); this.real = null; for (const k of this.cars) { k.on = false; k.root.visible = false; } }
+  /** The way is done: he stays in the real place until the plateau with the globe can be drawn without a pause. */
+  private summit = false; private climbing = false;
+  private climb(): void {
+    if (this.climbing) return; this.climbing = true;
+    void prepare(this.scene, this.cam, { as: this.into(), skip: (o) => o === this.real?.root || o === this.inn?.root, gap: 12 }).finally(() => this.cut(() => { this.summit = true; this.changed(); }));
+  }
+  /** He is somewhere else now. */
+  private move(p: Place): void { this.drop(); this.real = p; this.scene.add(p.root); if (this.c) { this.set(this.c, this.rows); this.changed(); } }
+  /** where he is on the map in this picture: latitude, longitude */
+  at(): [number, number] | null { const p = this.real, q = this.outdoors && this.house ? this.house : p; return p && q ? p.f.back(q.x, q.z) : null; }
+  /** nobody knows exactly where the car is now: his phone is silent, or he is in a tunnel */
+  get guess(): '' | 'silent' | 'tunnel' { const p = this.real; return !p || !this.there || this.mode !== 'car' ? '' : p.under ? 'tunnel' : p.blind ? 'silent' : ''; }
+  /** is the real place in sight */
+  get there(): boolean { return !!this.real && this.mode !== 'rest'; }
+  /** The real road bends under him: sun, sky and wind keep their directions on the map while the scene turns. */
+  private bend(): void {
+    const a = this.there ? this.real!.th : 0; this.sky.turn(a); this.scene.environmentRotation.y = a;
+    this.wind.copy(this.wind0).applyAxisAngle(UP, a); this.land.gm.u.uWind.value.set(this.wind0.x, this.wind0.z).normalize(); // the ground counts in directions of the map
+    this.sun.position.copy(this.sun0).applyAxisAngle(UP, a).multiplyScalar(2.8 * this.shade);
+  }
+  /** One step on the real road. Returns the head of the street lamp next to him. */
+  private roam(p: Place, dt: number): Vector3 | null {
+    p.go(dt, this.v, this.how, Date.now()); p.tick(); this.bend(); this.fall.blow(this.wind, this.v);
+    const h = p.edge.heads, post = p.u.uPost.value, near = h.map((q) => p.toScene(q.x, q.y, q.z)).sort((a, b) => a.lengthSq() - b.lengthSq()), one = near[0]?.length() < 40 ? near.shift()! : null;
+    post.forEach((v, i) => { const q = near[i]; if (q) v.set(q.x, q.y, q.z, 0.62 * this.dark); else v.w = 0; });
+    return one ? this.lamp.position.copy(one) : null;
+  }
+
   // ------------------------------------------------------------ live state
   set(c: Cond, rows: Ahead[]): void {
-    const first = !this.c, was = this.mode, moved = this.goal !== c.goal; this.goal = c.goal; this.land.place(c.goal, c.spruce, c.birch);
+    if (c.goal && this.real && !this.summit) { this.climb(); c = { ...c, goal: false }; }
+    this.rows = rows; void this.locate(c);
+    if (c.doing !== 'rest' || !this.real) this.outdoors = false; else this.house = this.real.house(...(c.door ?? [c.lat, c.lon] as [number, number]));
+    const first = !this.c, was = this.mode, moved = this.goal !== c.goal || this.wasOut !== this.outdoors; this.goal = c.goal; this.wasOut = this.outdoors; this.land.place(c.goal, c.spruce, c.birch);
     this.c = c; const l = (this.L = lightOf(c));
     const rest = c.doing === 'rest'; if (rest && !this.seated) this.sit().then(() => this.changed()).catch(() => {}); // until the room is here he stands at the road
-    this.mode = c.doing === 'car' ? 'car' : c.doing === 'walk' ? 'walk' : rest && this.seated ? 'rest' : 'stand';
+    this.mode = c.doing === 'car' ? 'car' : c.doing === 'walk' ? 'walk' : rest && this.seated && !this.outdoors ? 'rest' : 'stand';
     this.v = this.mode === 'car' ? Math.max(4, c.speed / 3.6) : this.mode === 'walk' ? Math.max(0.9, Math.min(1.9, c.speed / 3.6 || 1.35)) : 0;
     if (this.mode === 'stand' && (first || was !== 'stand' || moved)) this.T = SPOT;
+    // in a real place the sky is made for somebody who looks north and turns with the road, see bend()
+    const real = this.there ? this.real : null, seen = real ? { ...c, heading: 0 } : c;
+    this.land.root.visible = !real && this.mode !== 'rest';
     // wind blows from windDir: turn it into scene axes
-    dir(c.windDir + 180, 0, c.heading, this.wind).multiplyScalar(Math.min(14, c.wind));
-    this.sky.set(c, l, this.px);
+    dir(c.windDir + 180, 0, seen.heading, this.wind0).multiplyScalar(Math.min(14, c.wind)); this.wind.copy(this.wind0);
+    this.sky.open = !!real; this.sky.set(seen, l, this.px);
     const fog = this.scene.fog as FogExp2, thick = Math.max(c.vis < 6000 ? 1.98 / c.vis : 0, c.fall === 'none' ? 0 : 0.0008 + c.power * 0.0065);
-    fog.color.copy(l.hor).lerp(l.zen, 0.12 + 0.16 * c.cloud).multiplyScalar(1 - 0.12 * c.cloud); fog.density = 0.0024 + thick; this.scene.background = null;
-    const dark = Math.max(0, Math.min(1, (0.5 - c.sun.alt) / 4.5)), moon = c.moon.alt > 0 ? c.moon.lit * Math.min(1, c.moon.alt / 14) * (1 - 0.9 * c.cloud) : 0;
+    fog.color.copy(l.hor).lerp(l.zen, 0.12 + 0.16 * c.cloud).multiplyScalar(1 - 0.12 * c.cloud); this.scene.background = null;
+    this.haze = fog.density = real ? 1.98 / Math.min(c.vis, c.fall === 'none' ? 3e4 : 500 + 3500 * (1 - c.power) ** 2) : 0.0024 + thick; // the drawn road hides its end in haze, a real place shows how far one sees today
+    const dark = (this.dark = Math.max(0, Math.min(1, (0.5 - c.sun.alt) / 4.5))), moon = c.moon.alt > 0 ? c.moon.lit * Math.min(1, c.moon.alt / 14) * (1 - 0.9 * c.cloud) : 0;
     const aurora = c.oval == null ? 0 : l.night * Math.max(0, Math.min(1, (6 - Math.max(0, c.oval / 100)) / 6)) * (0.12 + 0.06 * c.kp) * (1 - c.cloud) * (1 - c.fog);
-    this.scene.environment = this.air.make(c, l, this.sky.sun, aurora, this.mode === 'car' ? 0 : dark); this.scene.environmentIntensity = 1 + moon * 0.5 * l.night;
+    this.scene.environment = this.air.make(seen, l, this.sky.sun, aurora, this.mode === 'car' ? 0 : dark); this.scene.environmentIntensity = 1 + moon * 0.5 * l.night;
     // one shadow at a time: the sun by day, the moon or the road lamp by night
     const byMoon = c.sun.alt < -5;
     this.sun.color.copy(byMoon ? new Color('#a9c2ff') : l.sun); this.sun.intensity = byMoon ? moon * 1.5 * l.night : l.sunI;
-    this.sun.position.copy(byMoon ? this.sky.moon : this.sky.sun); this.sun.position.y = Math.max(0.16, this.sun.position.y); this.sun.position.normalize().multiplyScalar(36);
+    this.sun.position.copy(byMoon ? this.sky.moon : this.sky.sun); this.sun.position.y = Math.max(0.16, this.sun.position.y); this.sun0.copy(this.sun.position.normalize()); this.sun.position.multiplyScalar(2.8 * this.shade);
     this.sun.castShadow = dark < 0.55 && this.sun.intensity > 0.05;
     const lamp = dark, L = this.lamp; L.color.set('#ffe2c4'); L.distance = 40; L.angle = 0.86; L.penumbra = 1; L.decay = 1.8;
     L.intensity = 46 * lamp; L.castShadow = dark >= 0.55; this.out = [L.castShadow, this.sun.castShadow];
@@ -184,7 +285,12 @@ export class World {
     const u = this.land.gm.u, cold = c.temp < -3 ? 0.18 : 0;
     u.uSnow.value = Math.max(0.12, Math.min(1, 0.16 + Math.min(0.4, c.snow * 1.3) + cold + (c.fall === 'snow' ? 0.4 * c.power : 0) - (c.temp > 1 ? 0.12 : 0)));
     u.uWet.value = c.temp > -1 || c.fall === 'rain' ? 1 : 0.55; u.uGlint.value = c.cloud > 0.8 && c.sun.alt > 0 ? 0.25 : 1;
-    u.uDrift.value = c.temp < -0.5 ? Math.max(0, Math.min(1, (c.wind - 5) / 7)) * Math.min(1, 0.25 + c.snow * 2) : 0; u.uWind.value.set(this.wind.x, this.wind.z).normalize();
+    u.uDrift.value = c.temp < -0.5 ? Math.max(0, Math.min(1, (c.wind - 5) / 7)) * Math.min(1, 0.25 + c.snow * 2) : 0; this.bend();
+    if (real) {
+      const late = new Date(c.clock).getUTCHours(); real.edge.set(this.how, dark > 0.05); homeU.uDark.value = dark * (late >= 23 || late < 6 ? 0.4 : 1); // at night most people sleep
+      real.u.uTown.value = 0.34 * dark; homeU.uTown.value = dark; const h = c.doing === 'rest' ? this.house : null; if (h) { real.u.uHome.value.set(h.x, h.z, h.r, 0.5 * dark); homeU.uHost.value.w = dark; } else { real.u.uHome.value.w = 0; homeU.uHost.value.w = 0; }
+      real.u.uIce.value = c.temp > 2 && c.snow < 0.05 ? 0 : 1;
+    }
     this.fall.set(c.fall, c.power, this.wind, this.v, l.amb.clone().multiplyScalar(0.34 + 0.78 * (1 - l.night)), lamp > 0.05 ? this.lamp.position : null, new Color('#ffe0bd').multiplyScalar(1.4 * lamp), this.H * this.px * 0.5 / Math.tan((this.cam.fov * Math.PI) / 360));
     if (this.inn) this.inside(c, l, u.uSnow.value, u.uWet.value);
     this.r.toneMappingExposure = l.exposure;
@@ -199,7 +305,7 @@ export class World {
   /** Light of the room: the lamp over his table, the cold light of the forecourt from the window side. */
   private inside(c: Cond, l: Light, snow: number, wet: number): void {
     const s = this.inn!, on = this.mode === 'rest', day = Math.max(0, Math.min(1, (c.sun.alt + 7) / 9));
-    s.root.visible = on; this.land.root.visible = !on; if (on) { this.land.cape.visible = false; this.cone.visible = false; } else this.cone.visible = true;
+    s.root.visible = on; if (this.real) this.real.root.visible = !on; if (on) { this.land.cape.visible = false; this.cone.visible = false; } else this.cone.visible = true;
     const glow = on ? (s.set(c, l, snow, wet), s.light()) : null; this.yura.light(this.mine ? glow : null); if (!on) { this.fall.roof(0); for (const h of this.heads) { h.color.set('#fff4e6'); h.distance = 110; } return; }
     if (this.pen) meshes(this.pen.root, (_, mat) => { if ('envMap' in mat) (mat as MeshStandardMaterial).envMap = s.env; });
     this.sun.intensity = 0; this.sun.castShadow = false; this.fill.intensity = 0.1 + 0.12 * day;
@@ -227,7 +333,7 @@ export class World {
   // ------------------------------------------------------------ places and camera
   /** Puts Yura, the penguin and the car where the mode needs them. He is always at the origin, the road moves. */
   private layout(): void {
-    const y = this.mine ? this.yura.root : null, p = this.pen?.root, h = this.hero;
+    const y = this.mine ? this.yura.root : null, p = this.pen?.root, h = this.hero; if (y) y.visible = !this.outdoors; if (p) p.visible = !this.outdoors;
     if (h) { h.root.visible = this.mode === 'car'; h.on = this.mode === 'car'; if (this.wheelman) this.wheelman.visible = this.mode !== 'rest'; }
     if (this.mode === 'rest') { this.table(y, p, h); return; }
     if (this.mode === 'car') {
@@ -246,19 +352,21 @@ export class World {
   /** The map and this scene share one Yura: he is here only while the scene is shown. */
   private mine = false; private fresh = false;
   enter(): void { this.mine = this.fresh = true; this.r.setClearColor(0, 0); this.layout(); this.spare(); }
-  leave(): void { this.mine = false; this.yura.light(null); }
+  leave(): void { this.outdoors = false; this.yura.root.visible = true; this.tag(0, 0, false); this.trip?.done(); this.trip = null; this.big = 0; this.giant = 1; this.hero?.root.scale.setScalar(1); this.yura.root.scale.setScalar(1); this.mine = false; this.yura.light(null); for (const f of this.jobs.splice(0)) f(); }
   /** distance of the road centre from him, along X */
   private get off(): number { return this.mode === 'car' ? LANE : this.mode === 'walk' ? 4.12 : 5.15; }
   /** the point the camera turns around */
   private aim = new Vector3(0, 1.02, 0);
   /** how far above it the camera looks */
   private lift = 0.34;
+  /** the lens next to him, degrees */
+  private get fov(): number { return this.H > this.W ? 50 : this.mode === 'rest' ? 38 : 30; }
   view(now = false): void {
-    const tall = this.H > this.W; if (this.mode === 'rest') { this.room(tall, now); return; }
+    const tall = this.H > this.W; if (this.mode === 'rest') { this.room(tall, now); return; } if (this.outdoors) { this.facade(now); return; }
     [this.toYaw, this.toPitch, this.toZoom] = this.mode === 'car' ? [Math.PI + (tall ? 0.52 : 0.6), 0.12, 6] : this.mode === 'walk' ? [Math.PI - 0.85, 0.02, tall ? 5.4 : 6.0] : this.goal ? [tall ? 0.12 : 0.13, -0.02, tall ? 7.1 : 8.2] : [tall ? 0.3 : 0.24, -0.03, tall ? 5.2 : 6.1];
     // far enough for everything that matters to fit between the panel and the stream
-    const free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), side = Math.tan((this.cam.fov * Math.PI) / 360) * (this.W / this.H) * free, half = this.mode === 'car' ? (tall ? 1.9 : 2.25) : this.mode === 'walk' ? 0.95 : tall ? 0.95 : 1.15;
-    const high = Math.max(0.3, (this.H - this.pads.top - this.pads.bottom) / this.H), low = (this.mode === 'car' ? 1.9 : 2.3) / (2 * Math.tan((this.cam.fov * Math.PI) / 360) * high);
+    const free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), side = Math.tan((this.fov * Math.PI) / 360) * (this.W / this.H) * free, half = this.mode === 'car' ? (tall ? 1.9 : 2.25) : this.mode === 'walk' ? 0.95 : tall ? 0.95 : 1.15;
+    const high = Math.max(0.3, (this.H - this.pads.top - this.pads.bottom) / this.H), low = (this.mode === 'car' ? 1.9 : 2.3) / (2 * Math.tan((this.fov * Math.PI) / 360) * high);
     this.lift = this.mode === 'car' ? 0.1 : this.goal ? (tall ? 0.72 : 0.78) : high < 0.6 && !tall ? 0 : 0.34; // the globe behind him is six metres high
     this.toZoom = Math.min(this.mode === 'car' ? 14 : 10, Math.max(this.toZoom, low, half / side + (this.mode === 'car' ? 0.9 : 0.3)));
     this.aim.set(0, 1.02, 0);
@@ -274,10 +382,16 @@ export class World {
     }
     this.touched = false; if (now) { this.yaw = this.toYaw; this.pitch = this.toPitch; this.zoom = this.toZoom; }
   }
+  /** The house he sits in, seen over the road he came on. */
+  private facade(now: boolean): void {
+    const h = this.house!, q = this.real!.toScene(h.x, h.y, h.z), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), side = Math.tan((this.fov * Math.PI) / 360) * (this.W / this.H) * free;
+    this.toYaw = Math.hypot(q.x, q.z) > 4 ? Math.atan2(-q.x, q.z) : 0.4; this.toPitch = 0.5; this.toZoom = Math.max(34, Math.min(130, (h.r * 1.2) / side + h.r)); this.lift = 0; this.touched = false;
+    if (now) { this.yaw = this.toYaw; this.pitch = this.toPitch; this.zoom = this.toZoom; }
+  }
   /** The view of the table: he between the window and the counter. */
   private room(tall: boolean, now: boolean): void {
     this.aim.copy(AIM); this.lift = 0; this.toYaw = HOME.yaw; this.toPitch = HOME.pitch;
-    const t = Math.tan((this.cam.fov * Math.PI) / 360), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), high = Math.max(0.3, (this.H - this.pads.top - this.pads.bottom) / this.H);
+    const t = Math.tan((this.fov * Math.PI) / 360), free = Math.max(0.24, (this.W - this.pads.left - this.pads.right) / this.W), high = Math.max(0.3, (this.H - this.pads.top - this.pads.bottom) / this.H);
     this.toZoom = Math.max(REACH.zoom[0], Math.min(REACH.zoom[1], Math.max(tall ? 2.3 : 2.5, 1.5 / (2 * t * high), (tall ? 0.52 : 0.62) / (t * (this.W / this.H) * free) + 0.35)));
     if (tall) { // on a phone: his hat just below the stream and the note, the table top above the buttons
       const end = this.H - this.pads.bottom, line = 0.735 * this.pads.top + 0.265 * end + 14; this.toZoom = Math.max(1.9, Math.min(REACH.zoom[1], (this.H * 0.8) / (2 * t * Math.max(60, end - 4 - line))));
@@ -285,12 +399,53 @@ export class World {
     }
     this.touched = false; if (now) { this.yaw = this.toYaw; this.pitch = this.toPitch; this.zoom = this.toZoom; }
   }
-  private lens(): void { const tall = this.H > this.W; this.cam.fov = tall ? 50 : this.mode === 'rest' ? 38 : 30; this.cam.updateProjectionMatrix(); }
-  orbit(dx: number, dy: number): void {
-    if (this.mode === 'rest') { this.touched = true; this.toYaw = Math.max(REACH.yaw[0], Math.min(REACH.yaw[1], this.toYaw - dx * 0.0034)); this.toPitch = Math.max(REACH.pitch[0], Math.min(REACH.pitch[1], this.toPitch + dy * 0.003)); return; }
-    this.touched = true; this.toYaw -= dx * 0.0052; this.toPitch = Math.max(-0.12, Math.min(1.15, this.toPitch + dy * 0.0042));
+  private lens(): void { if (this.mode === 'rest') { this.cam.near = 0.1; this.cam.far = 1400; } this.cam.fov = this.fov; this.cam.updateProjectionMatrix(); }
+  /** 0 next to him, 1 where the map takes over */
+  private get up(): number { return this.there ? smooth(24, 240, this.zoom) : 0; }
+  /** Comes down to him from where the map looks at him; without a map from above the road. Resolves next to him. */
+  arrive(s: Sight | null, ms = 2600): Promise<void> {
+    this.view(true); if (!this.there) return Promise.resolve();
+    const end = [this.toYaw, this.toPitch, this.toZoom], map = s ? this.seen(s, end[0]) : [end[0] - 0.35, OVER, 170]; this.sat = !!s?.sat; this.big = 1; [this.yaw, this.pitch, this.zoom] = map; return this.travel(map, end, ms, false);
   }
-  dolly(k: number): void { this.touched = true; if (this.mode === 'rest') { this.toZoom = Math.max(REACH.zoom[0], Math.min(REACH.zoom[1], this.toZoom * k)); return; } this.toZoom = Math.max(this.mode === 'car' ? 4.6 : 1.5, Math.min(18, this.toZoom * k)); }
+  /** Goes up to where the map will look at him from. Resolves when it is there and its last picture is drawn. */
+  depart(s: Sight, ms = 1300): Promise<void> { this.sat = s.sat; return this.travel(this.seen(s, this.yaw), [this.yaw, this.pitch, this.zoom], ms, true); }
+  /** Stays next to him after all. */
+  stay(): void { const q = this.trip; this.trip = null; if (q?.up) this.view(); q?.done(); }
+  /** the direction one looks in now, compass degrees, and how far away the camera is, metres */
+  look(): [number, number] { return [(((this.yaw + (this.real?.th ?? 0)) * 180) / Math.PI + 720) % 360, this.zoom]; }
+  /** the direction in which one will look along his road from above, compass degrees */
+  ahead(): number { this.view(); return (((this.axis(this.toYaw) + (this.real?.th ?? 0)) * 180) / Math.PI + 720) % 360; }
+  private seen(s: Sight, by: number): number[] { return [beside(rad(s.bearing) - this.real!.th, by), rad(90 - s.pitch), s.dist]; }
+  private axis(yaw: number): number { if (this.outdoors) return yaw; const a = Math.round(yaw / Math.PI) * Math.PI; return a + 0.2 * (yaw - a); }
+  private travel(map: number[], end: number[], ms: number, up: boolean): Promise<void> { this.trip?.done(); return new Promise((done) => { this.trip = { map, end, axis: this.axis(end[0]), t: 0, ms, up, done }; }); }
+  /** One step on the way. High above the ground it follows the road, the last metres turn to the view he is shown in. */
+  private step(ms: number): void {
+    const q = this.trip!; q.t = Math.min(1, q.t + Math.min(120, ms) / q.ms); const e = q.up ? 1 - cubic(q.t) : cubic(q.t), [y0, p0, z0] = q.map, [y1, p1, z1] = q.end;
+    this.zoom = Math.exp(Math.log(z0) * (1 - e) + Math.log(z1) * e); const a = q.axis;
+    this.yaw = y0 + (a - y0) * smooth(0, 0.62, e) + (y1 - a) * smooth(0.5, 1, e); this.pitch = p0 + (p1 - p0) * smooth(0.4, 1, e);
+    if (q.t < 1) return; if (!q.up) { this.trip = null; [this.yaw, this.pitch, this.zoom] = q.end; }
+    this.over.push(q.done);
+  }
+  /** to be told when the picture is drawn */
+  private over: (() => void)[] = [];
+  /** the wheel or two fingers have gone up so far that the map shows more */
+  above: () => void = () => {};
+  orbit(dx: number, dy: number): void {
+    if (this.trip) { if (this.trip.up) return; this.stay(); }
+    if (this.mode === 'rest') { this.touched = true; this.toYaw = Math.max(REACH.yaw[0], Math.min(REACH.yaw[1], this.toYaw - dx * 0.0034)); this.toPitch = Math.max(REACH.pitch[0], Math.min(REACH.pitch[1], this.toPitch + dy * 0.003)); return; }
+    this.touched = true; this.toYaw -= dx * 0.0052; this.toPitch = Math.max(-0.12, Math.min(1.15 + 0.3 * this.up, this.toPitch + dy * 0.0042));
+  }
+  dolly(k: number): void {
+    if (this.trip) { if (this.trip.up) return; this.stay(); }
+    this.touched = true; if (this.mode === 'rest') {
+      this.toZoom = Math.max(REACH.zoom[0], Math.min(REACH.zoom[1], this.toZoom * k)); this.push = this.toZoom < REACH.zoom[1] ? 0 : Math.max(0, this.push + Math.log(k)); if (this.push > 0.5 && this.door) { this.push = 0; void this.go(true); } return; // whoever steps back further than the room is deep stands outside
+    }
+    if (this.outdoors && k < 1 && this.toZoom < 24) { void this.go(false); return; }
+    this.toZoom = Math.max(this.mode === 'car' ? 4.6 : 1.5, Math.min(this.there ? 700 : 18, this.toZoom * k)); if (this.there && k > 1 && this.toZoom > 640) this.above();
+  }
+  private push = 0;
+  /** has the visitor taken the camera */
+  get held(): boolean { return this.touched; }
   /** true while a photo is taken: he looks into the camera */
   private posing = false;
   /** A still of this moment for the share card. */
@@ -304,15 +459,16 @@ export class World {
     return c;
   }
   resize(w: number, h: number, pads: Pads, px = 0): void {
-    this.W = w; this.H = h; this.pads = pads; const tall = h > w;
+    this.W = w; this.H = h; this.pads = pads;
     this.px = px || this.level(this.slow).px;
-    this.r.setPixelRatio(this.px); this.r.setSize(w, h, false); this.film?.size(w * this.px, h * this.px); this.cam.aspect = w / h; this.cam.fov = tall ? 50 : this.mode === 'rest' ? 38 : 30;
+    this.r.setPixelRatio(this.px); this.r.setSize(w, h, false); this.film?.size(w * this.px, h * this.px); this.cam.aspect = w / h; this.cam.fov = this.fov;
     // keep him in the middle of the part of the screen that the panel leaves free
     this.cam.setViewOffset(w, h, -(pads.left - pads.right) / 2, (pads.bottom - pads.top) / 2, w, h);
-    if (!this.touched) this.view(true);
+    if (!this.touched) this.view(!this.trip);
   }
   /** what was tapped: 'yura', 'penguin' or nothing */
   tap(x: number, y: number): string {
+    if (this.outdoors) return '';
     const rc = new Raycaster(); rc.setFromCamera(new Vector2((x / this.W) * 2 - 1, 1 - (y / this.H) * 2), this.cam); const ray: Ray = rc.ray, at = new Vector3();
     this.pen?.root.getWorldPosition(at); if (this.pen && ray.intersectsSphere(new Sphere(at.add(new Vector3(0, 0.3, 0)), 0.36))) { this.flap(); return 'penguin'; }
     this.yura.root.getWorldPosition(at); if (ray.intersectsSphere(new Sphere(at.add(new Vector3(0, 1.05, 0)), 0.85))) { this.wave(); return 'yura'; }
@@ -324,18 +480,21 @@ export class World {
   // ------------------------------------------------------------ every frame
   private traffic(dt: number): void {
     if (this.goal) { for (const k of this.cars) { k.on = false; k.root.visible = false; } this.nextCar = 4; if ((this.flapAt -= dt) < 0) { this.flapAt = 5 + Math.random() * 7; if (this.pen) this.flap(); } }
-    this.nextCar -= dt;
+    this.nextCar -= dt; const real = this.there ? this.real : null, own = real ? real.pace : this.v, flow = real ? real.flow : 23;
     if (this.nextCar < 0) {
-      const car = this.cars.find((x) => !x.on), night = this.c && this.c.sun.alt < -6;
-      if (car) { car.on = true; car.dir = this.mode === 'car' ? -1 : Math.random() < 0.55 ? 1 : -1; car.v = 19 + Math.random() * 8; car.z = car.dir > 0 ? -170 : 230; car.root.visible = true; }
+      const car = this.cars.find((x) => !x.on), night = this.c && this.c.sun.alt < -6, pass = this.mode === 'car' && !!real?.wide && Math.random() < 0.4; // on two lanes somebody overtakes
+      if (car && flow) {
+        car.on = true; car.left = pass; car.dir = pass ? 1 : this.mode === 'car' ? -1 : Math.random() < 0.55 ? 1 : -1; car.root.visible = !real;
+        car.v = real ? (pass ? own + 3 + Math.random() * 5 : flow * (0.86 + 0.26 * Math.random())) : 19 + Math.random() * 8; car.z = real ? (pass ? -140 : car.dir > 0 ? -420 : 720) : car.dir > 0 ? -170 : 230;
+      }
       this.nextCar = (night ? 9 : 6) + Math.random() * 13;
     }
     let near: Car | null = this.mode === 'car' ? this.hero : null;
     for (const k of this.cars) {
       if (!k.on) continue;
-      k.z += (k.dir * k.v - this.v) * dt;
-      if (k.z > 250 || k.z < -180) { k.on = false; k.root.visible = false; continue; }
-      this.put(k, k.z, k.dir > 0 ? -LANE : LANE, dt, k.v); if (this.mode === 'rest') continue;
+      k.z += (k.dir * k.v - own) * dt;
+      if (k.z > (real ? 760 : 250) || k.z < (real ? -450 : -180)) { k.on = false; k.root.visible = false; continue; }
+      this.put(k, k.z, k.dir > 0 ? -LANE : LANE, dt, k.v); if (this.mode === 'rest' || !k.root.visible) continue;
       if (this.mode !== 'car' && k.z * k.dir < 6 && (!near || Math.abs(k.z) < Math.abs(near.z))) near = k;
     }
     // one real pair of headlights in the scene: the car that is closest
@@ -360,6 +519,10 @@ export class World {
   }
   /** stands a car on the road at z metres from Yura */
   private put(k: Car, z: number, lane: number, dt: number, v: number): void {
+    if (this.there) {
+      const p = this.real!, on = p.car(z, k.dir, k.left, k.root.position, k.root.rotation); if (!on && k === this.hero) { k.root.position.set(0, p.floor(0, 0), 0); k.root.rotation.set(0, 0, 0); }
+      k.root.visible = on || k === this.hero; for (const o of k.wheels) o.rotation.x += (v / 0.32) * dt; return;
+    }
     const w = this.T + z, x0 = this.off - roadX(this.T);
     if (this.mode === 'rest') { k.root.position.set(ROAD.x + lane, ROAD.y, z); k.root.rotation.set(0, k.dir < 0 ? Math.PI : 0, 0); } else k.root.position.set(x0 + roadX(w) + lane, roadY(w) - roadY(this.T), z);
     if (this.mode !== 'rest') k.root.rotation.set(-Math.atan(slopeY(w)) * k.dir, Math.atan(slopeX(w)) + (k.dir < 0 ? Math.PI : 0), 0);
@@ -370,38 +533,44 @@ export class World {
   render(dtMs: number, pause = 0): void {
     const c = this.c; if (!c || !this.L) return;
     // the browser's frame time can be older than the moment the scene started: never step back, the camera would be thrown around
-    dtMs = Math.max(0, dtMs); const dt = Math.min(0.06, dtMs / 1000); this.t += dt; if (this.mode === 'rest') { this.indoors(dt, c); this.pacer(dtMs - pause); return; } this.T += this.v * dt;
-    this.land.move(this.T, this.off); this.land.sway.value += dt * (0.7 + this.wind.length() * 0.17);
-    const z0 = ((this.T % TILE) + TILE) % TILE, lp = this.land.near(z0, this.lamp.position);
+    dtMs = Math.max(0, dtMs); const dt = Math.min(0.06, dtMs / 1000); this.t += dt; if (this.mode === 'rest') { this.indoors(dt, c); this.pacer(dtMs - pause); return; }
+    const real = this.real; if (!real) { this.T += this.v * dt; this.land.move(this.T, this.off); } this.land.sway.value += dt * (0.7 + this.wind.length() * 0.17);
+    const z0 = ((this.T % TILE) + TILE) % TILE, lp = real ? this.roam(real, dt) : this.land.near(z0, this.lamp.position), floor = (x: number, z: number): number => (real ? real.floor(x, z) : ground(roadX(z0) - this.off + x, z0 + z) - roadY(z0));
     if (lp) { this.lamp.target.position.set(lp.x + 0.9, lp.y - 7.5, lp.z + (this.mode === 'car' ? 0 : 1.2)); this.cone.position.copy(lp); }
+    this.lamp.intensity = lp ? 46 * this.dark : 0; this.cone.visible = !!lp;
     this.traffic(dt);
     const y = this.yura.root;
     if (this.mode === 'car' && this.hero) {
-      this.put(this.hero, 0, -LANE, dt, this.v); const r = this.hero.root, s = Math.min(1, this.v / 20);
+      this.put(this.hero, 0, -LANE, dt, real ? real.pace : this.v); const r = this.hero.root, s = Math.min(1, this.v / 20);
       r.position.y += Math.sin(this.t * 7.3) * 0.006 * s + Math.sin(this.t * 2.1) * 0.008 * s; r.rotation.z = Math.sin(this.t * 1.3) * 0.006 * s;
     } else {
-      y.position.y = ground(roadX(z0) - this.off, z0) - roadY(z0);
-      if (this.pen) { const q = this.pen.root.position; q.y = ground(roadX(z0) - this.off + q.x, z0 + q.z) - roadY(z0); }
+      y.position.y = floor(0, 0); if (this.pen) { const q = this.pen.root.position; q.y = floor(q.x, q.z); }
     }
     // who he looks at: a car that comes close, otherwise you
     const car = this.cars.find((k) => k.on && Math.abs(k.z) < 26 && k.z * k.dir < 8), eye = new Vector3();
     this.yura.update(dt, this.mode === 'car' ? null : car && !this.posing ? eye.copy(car.root.position).add(new Vector3(0, 1, 0)) : this.cam.position, this.posing);
     this.pen?.mixer.update(dt);
-    const m = this.mode === 'car' ? null : this.yura.loaded ? this.yura.mouth(new Vector3()) : null;
+    const m = this.mode === 'car' || this.outdoors ? null : this.yura.loaded ? this.yura.mouth(new Vector3()) : null;
     this.breath.tick(dt, m, this.yura.gaze(new Vector3()).add(new Vector3(0, -0.12, 0)), this.wind, c.temp, this.L.amb.clone().multiplyScalar(0.55 + 0.45 * (1 - this.L.night)).add(new Color('#ffd9ae').multiplyScalar(this.lamp.intensity / 300)), this.cam);
 
-    // camera
+    // camera; far away it is the camera of the map
     const e = 1 - Math.exp(-dt * 6);
-    if (!this.touched) this.toYaw += Math.cos(this.t * 0.11) * dt * 0.011;
-    this.yaw += (this.toYaw - this.yaw) * e; this.pitch += (this.toPitch - this.pitch) * e; this.zoom += (this.toZoom - this.zoom) * e;
-    this.target.copy(this.aim);
-    const cp = Math.cos(this.pitch), p = this.cam.position.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp).multiplyScalar(this.zoom).add(this.target);
-    p.y += 0.12 + Math.sin(this.t * 0.7) * 0.006;
-    const gy = ground(roadX(z0) - this.off + p.x, z0 + p.z) - roadY(z0); if (p.y < gy + 0.35) p.y = gy + 0.35;
-    this.cam.lookAt(this.target.x, this.target.y + this.lift, this.target.z);
+    if (this.trip) this.step(dtMs);
+    else {
+      if (!this.touched) this.toYaw += Math.cos(this.t * 0.11) * dt * 0.011;
+      this.yaw += (this.toYaw - this.yaw) * e; this.pitch += (this.toPitch - this.pitch) * e; this.zoom = Math.exp(Math.log(this.zoom) + (Math.log(this.toZoom) - Math.log(this.zoom)) * e);
+    }
+    const up = this.up, low = 1 - up, h = real && this.outdoors ? this.house : null; if (h) { real!.toScene(h.x, h.y, h.z, this.target); homeU.uHost.value.x = this.target.x; homeU.uHost.value.y = this.target.z; homeU.uHost.value.z = h.r + 1.5; this.target.y += h.high * 0.5 * low; } else this.target.copy(this.aim).multiplyScalar(low); if (real) this.size(dt);
+    const pitch = real ? Math.max(this.pitch, OVER * smooth(10, 34, this.zoom) * (1 - 0.06 * up)) : this.pitch, cp = Math.cos(pitch), p = this.cam.position.set(Math.sin(this.yaw) * cp, Math.sin(pitch), -Math.cos(this.yaw) * cp);
+    let far = this.zoom; if (real && far < 60 && !h) { const free = real.free(this.target, p, far); this.tight = free < this.tight ? free : this.tight + (free - this.tight) * e; far = Math.min(far, this.tight); }
+    p.multiplyScalar(far).add(this.target); p.y += (0.12 + Math.sin(this.t * 0.7) * 0.006) * low;
+    const gy = floor(p.x, p.z); if (p.y < gy + 0.35) p.y = gy + 0.35;
+    if (real) this.wide(p.y, this.fov + (MAPLENS - this.fov) * up);
+    this.cam.lookAt(this.target.x, this.target.y + this.lift * low, this.target.z);
+    if (h) { const q = real!.toScene(h.x, h.y + h.high + 2.5, h.z); this.cam.updateMatrixWorld(); q.project(this.cam); this.tag(((q.x + 1) / 2) * this.W, ((1 - q.y) / 2) * this.H, q.z < 1 && this.zoom < 420); } else this.tag(0, 0, false);
     this.fill.position.copy(p).add(new Vector3(0, 1.2, 0)); this.fill.target.position.copy(this.target);
     this.sun.target.position.set(0, 0, 0); this.sky.tick(this.t); this.fall.tick(dt, this.t);
-    this.touch(z0);
+    this.touch(real ? real.s + (real.main?.base ?? 0) : z0);
     if (this.film && this.level(this.slow).film) {
       const far = this.mode === 'car' ? 0.35 : 1, near = Math.min(1, 6 / this.zoom), n = this.L.night;
       this.film.render(this.scene, this.cam, { focus: p.distanceTo(this.target) + 10.5, blur: 3.8 * far * near * (1 - 0.3 * n), sky: 1 - 0.95 * n, glow: 0.35 + 0.45 * n, ao: 1, t: this.t });
@@ -411,11 +580,27 @@ export class World {
       const right = new Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion);
       this.sound.tick(dt, { wind: this.wind.length(), gust: 0.5 + 0.5 * Math.sin(this.t * 0.37) * Math.sin(this.t * 0.23 + 1), driving: this.mode === 'car', walking: this.mode === 'walk', speed: this.v, car: best ? { d: best.root.position.length(), side: Math.max(-1, Math.min(1, best.root.position.dot(right) / 12)) } : null });
     }
-    this.pacer(dtMs - pause);
+    this.pacer(dtMs - pause); this.jump(); for (const f of this.over.splice(0)) f();
+  }
+  /** On the way from the map he shrinks from the figure that stands on it to a man beside a road. */
+  private size(dt: number): void {
+    this.big += ((this.trip ? 1 : 0) - this.big) * Math.min(1, dt * 4); const car = this.mode === 'car', k = this.outdoors ? 1 : 1 + (Math.max(1, (this.zoom * (car ? MARK.car : MARK.one)) / (1.5 * this.H)) - 1) * this.big;
+    this.real!.u.uWinter.value = this.sat ? 1 - this.big * smooth(50, 330, this.zoom) : 1; if (this.giant === k) return; this.giant = k;
+    this.hero?.root.scale.setScalar(car ? k : 1); if (this.mine) this.yura.root.scale.setScalar(car ? 1 : k);
+  }
+  private giant = 1;
+  /** what had to wait for the end of a picture */
+  private jump(): void { if (this.jobs.length) { const l = this.jobs.splice(0); this.still(() => { for (const f of l) f(); }); } }
+  /** From above one sees far: the lens, the air and the shadows go along. */
+  private wide(y: number, fov: number): void {
+    const cam = this.cam, near = Math.max(0.1, this.zoom * 0.03), S = this.sun.shadow.camera, half = Math.max(13, Math.min(lite ? 60 : 150, this.zoom * 0.75));
+    if (cam.far !== 4e4 || Math.abs(near / cam.near - 1) > 0.08 || Math.abs(fov - cam.fov) > 0.01) { cam.near = near; cam.far = 4e4; cam.fov = fov; cam.updateProjectionMatrix(); }
+    (this.scene.fog as FogExp2).density = this.haze / (1 + Math.max(0, y - 6) / 60);
+    if (Math.abs(half / this.shade - 1) > 0.12 || (half === 13 && this.shade !== 13)) { this.shade = half; S.left = S.bottom = -half; S.right = S.top = half; S.far = 6.2 * half; S.updateProjectionMatrix(); this.sun.shadow.normalBias = 0.035 * Math.min(6, half / 13); }
   }
   /** One moment at the table: he eats, outside it snows and cars go by. */
   private indoors(dt: number, c: Cond): void {
-    const s = this.inn!, L = this.L!, cam = this.cam, fine = !!this.film && this.level(this.slow).film; s.tick(); this.land.sway.value += dt * (0.7 + this.wind.length() * 0.17); this.traffic(dt);
+    this.tag(0, 0, false); const s = this.inn!, L = this.L!, cam = this.cam, fine = !!this.film && this.level(this.slow).film; s.tick(); this.land.sway.value += dt * (0.7 + this.wind.length() * 0.17); this.traffic(dt);
     this.yura.update(dt, cam.position, this.posing); this.pen?.mixer.update(dt); this.breath.tick(dt, null, this.wind, this.wind, c.temp, L.amb, cam);
     const e = 1 - Math.exp(-dt * 6); if (!this.touched) this.toYaw = HOME.yaw + Math.sin(this.t * 0.11) * 0.035;
     this.yaw += (this.toYaw - this.yaw) * e; this.pitch += (this.toPitch - this.pitch) * e; this.zoom += (this.toZoom - this.zoom) * e;
@@ -423,33 +608,41 @@ export class World {
     cam.lookAt(this.target); cam.updateMatrixWorld(); this.fill.position.copy(p).add(new Vector3(0, 1.2, 0)); this.fill.target.position.copy(this.target); this.sky.tick(this.t); this.fall.tick(dt, this.t);
     s.reflect(this.scene, cam, this.W * this.px, this.H * this.px, fine);
     if (fine) this.film!.render(this.scene, cam, { focus: this.zoom + 0.9, blur: 3.2 * Math.min(1, 2.5 / this.zoom), sky: 1 - 0.8 * L.night, glow: 0.3 + 0.2 * L.night, ao: 0.45, t: this.t }); else this.r.render(this.scene, cam);
-    if (!this.sound.on) return; let best: Car | null = null; for (const k of this.cars) if (k.on && (!best || Math.abs(k.z) < Math.abs(best.z))) best = k;
+    this.jump(); if (!this.sound.on) return; let best: Car | null = null; for (const k of this.cars) if (k.on && (!best || Math.abs(k.z) < Math.abs(best.z))) best = k;
     const right = new Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
     this.sound.tick(dt, { wind: this.wind.length(), gust: 0.5 + 0.5 * Math.sin(this.t * 0.37) * Math.sin(this.t * 0.23 + 1), driving: false, walking: false, inside: true, speed: 0, car: best ? { d: best.root.position.length() * 0.6, side: Math.max(-1, Math.min(1, best.root.position.dot(right) / 12)) } : null });
   }
   /** soft shadows where feet and wheels meet the ground, and the trail behind him */
   private touch(z0: number): void {
     const u = this.land.gm.u, b = u.uBlob.value, car = this.mode === 'car', q = this.pen?.root.position; let i = 0;
-    if (!car) { b[i++].set(0, 0.02, 0.36, 0.34); if (q) b[i++].set(q.x, q.z, 0.27, 0.27); }
-    for (const k of [this.hero, ...this.cars]) if (k?.root.visible && i < b.length) b[i++].set(k.root.position.x, k.root.position.z, 1.02, 2.35);
+    if (!car && !this.outdoors) { b[i++].set(0, 0.02, 0.36, 0.34).multiplyScalar(this.giant); if (q) b[i++].set(q.x, q.z, 0.27, 0.27); }
+    for (const k of [this.hero, ...this.cars]) if (k?.root.visible && i < b.length) { const g = k === this.hero ? this.giant : 1; b[i++].set(k.root.position.x, k.root.position.z, 1.02 * g, 2.35 * g); }
     while (i < b.length) b[i++].z = 0;
-    u.uT.value = (this.t * Math.min(2.2, 0.4 + this.wind.length() * 0.14)) % 1e4; u.uTrail.value.set(this.mode === 'walk' ? z0 : -1, -this.off);
+    u.uT.value = (this.t * Math.min(2.2, 0.4 + this.wind.length() * 0.14)) % 1e4; const d = this.real ? this.real.d : -this.off; u.uTrail.value.set(this.mode === 'walk' ? z0 : -1, d); u.uStand.value.set(d, this.real?.main && this.mode === 'stand' && !this.outdoors ? z0 : 1e6);
   }
   /** Less work step by step when the machine cannot keep up: fewer pixels first, then without the film camera. */
   private level(n: number): { px: number; film: boolean } {
     const d = Math.min(devicePixelRatio, lite ? 1.6 : 2);
     return bare ? { px: 0.5, film: false } : lite ? { px: Math.max(0.75, d * 0.75 ** n), film: false } : { px: [d, Math.max(1, d * 0.7), Math.min(d, 1.25), 0.8][n], film: n < 2 };
   }
-  private ms = 16; private calmT = 0; private long = 0;
+  private took: number[] = []; private calmT = 0; private long = 0;
+  /** Judges by the middle one of the last pictures: a pause while something loads does not count. */
   private pacer(d: number): void {
-    // one or two long pauses: the page slept or something was loading; more of them in a row: this machine is really that slow
-    if (d > 500) { this.calmT = 0; if (++this.long < 4) return; this.ms = 100; this.calmT = 5000; }
-    this.long = 0; this.ms += (d - this.ms) * 0.06; this.calmT += d;
-    const bad = this.ms > 55; // a slideshow: do not wait, take two steps at once
-    if (this.slow > 2 || !(bad ? this.calmT > 1500 : this.calmT > 4000 && this.ms > 24)) return;
-    const was = this.level(this.slow);
-    do this.slow++; while (this.slow < 3 && (bad ? this.level(this.slow).film : JSON.stringify(this.level(this.slow)) === JSON.stringify(was)));
-    this.calmT = 0; this.ms = 16; this.resize(this.W, this.H, this.pads);
+    if (d > 500 && ++this.long < 4) { this.calmT = 0; this.took.length = 0; return; } // the page slept; several such pauses in a row: this machine is really that slow
+    if (d <= 500) this.long = 0; const l = this.took; l.push(d); if (l.length > 90) l.shift(); this.calmT += d;
+    if (this.slow > 2 || this.trip || this.easing || this.calmT < 1500 || (this.long < 4 && (l.length < 12 || l.length % 6))) return;
+    const mid = [...l].sort((a, b) => a - b)[l.length >> 1], bad = mid > 55; // a slideshow: do not wait, take two steps at once
+    if (!bad && (mid <= 24 || this.calmT < 4000 || l.length < 60)) return;
+    const was = this.level(this.slow); let n = this.slow;
+    do n++; while (n < 3 && (bad ? this.level(n).film : JSON.stringify(this.level(n)) === JSON.stringify(was)));
+    void this.ease(n, was.film && !this.level(n).film);
+  }
+  /** Goes on with less work. Without the film camera everything is drawn by other programs: they are made while the scene goes on. */
+  private easing = false;
+  private async ease(n: number, other: boolean): Promise<void> {
+    if (this.easing) return; this.easing = true;
+    try { if (other) await prepare(this.scene, this.cam, { as: this.into(this.lamp.castShadow, this.sun.castShadow, false), skip: (o) => !o.visible, gap: 20 }); } catch (e) { console.warn(e); }
+    this.slow = n; this.calmT = 0; this.took.length = 0; this.long = 0; this.resize(this.W, this.H, this.pads); this.easing = false;
     try { localStorage.setItem('yuraPace', `${this.slow} ${Date.now()}`); } catch { /* private mode */ }
   }
 }

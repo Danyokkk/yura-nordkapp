@@ -1,5 +1,5 @@
 import { OSRM } from '../core/config.ts';
-import { fromPolyline, type RoadPt } from '../core/roads.ts';
+import { decode, fromPolyline, nearest, type RoadPt } from '../core/roads.ts';
 import { cleanTrack, decodeSeed, type TrackPt } from '../core/track.ts';
 
 /** Does this host have our server functions? Unknown until the first answer. */
@@ -22,11 +22,23 @@ export async function fetchSeed(): Promise<TrackPt[]> {
 }
 
 const CACHE = 'yuraRoad', CACHE_MS = 6 * 36e5;
+/** the last roads that came, still with every bend: the piece to the next city and the whole way */
+const known: (string | null)[] = [null, null];
+let fine: { of: string; pts: RoadPt[] }[] = [];
+/** The road ahead of a place with every bend of it, about so many km. Null when no known road leads by. */
+export function closely(lat: number, lon: number, km = 6): [number, number][] | null {
+  fine = known.flatMap((of) => (of ? [fine.find((f) => f.of === of) ?? { of, pts: decode(of, 0) }] : []));
+  for (const { pts } of fine) {
+    const n = nearest(pts, lat, lon); if (n.d > 0.05) continue;
+    const out: [number, number][] = [], from = pts[n.i - 1][2]; for (let i = n.i - 1; i < pts.length && pts[i][2] - from < km; i++) out.push([pts[i][0], pts[i][1]]); if (out.length > 2) return out;
+  }
+  return null;
+}
 /** The last whole route kept in this browser: the lines appear at once and the free road service gets fewer requests. */
 export function cachedRoute(): { pts: RoadPt[]; n: number } | null {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE) ?? 'null');
-    return c && Date.now() - c.at < CACHE_MS ? { pts: fromPolyline(c.g), n: c.n } : null;
+    if (!c || Date.now() - c.at >= CACHE_MS) return null; known[1] = c.g; return { pts: fromPolyline(c.g), n: c.n };
   } catch { return null; }
 }
 
@@ -38,7 +50,7 @@ export async function fetchRoute(pts: [number, number][], n: number | null): Pro
     if (d.code !== 'Ok') throw Error(d.code);
     const g = d.routes[0].geometry as string;
     if (n != null) try { localStorage.setItem(CACHE, JSON.stringify({ at: Date.now(), n, g })); } catch { /* storage is full or off */ }
-    return fromPolyline(g);
+    known[n != null ? 1 : 0] = g; return fromPolyline(g);
   };
   try { return await read(await fetch(OSRM + path + '?overview=full&geometries=polyline', { signal: AbortSignal.timeout(15e3) })); }
   catch (e) { if (!hasApi) throw e; }

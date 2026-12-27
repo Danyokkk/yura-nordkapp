@@ -34,7 +34,7 @@ function lowBeam(): void {
 let r: WebGLRenderer | null = null;
 const back: (() => void)[] = [];
 /** A phone may take the graphics memory away while the page sleeps. What was baked on the graphics card is made again here. */
-export const onBack = (f: () => void): void => { back.push(f); };
+export const onBack = (f: () => void): (() => void) => { back.push(f); return () => { const i = back.indexOf(f); if (i >= 0) back.splice(i, 1); }; };
 export function gl(): WebGLRenderer {
   if (r) return r;
   filmCurve(); shadowEdge(); lowBeam();

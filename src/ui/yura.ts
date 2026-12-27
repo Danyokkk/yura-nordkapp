@@ -61,7 +61,7 @@ export class YuraMarker {
     put(this.el.querySelector('.v'), isFresh(now) && live.speed != null && (doing(now) === 'car' || doing(now) === 'walk') ? `${Math.round(live.speed)}\u00a0км/\u2060год` : '');
     put(this.el.querySelector('.t'), live.weather ? fmtDeg(live.weather.temp) : '');
     this.side(); this.dress();
-    if (p[0] === this.to[0] && p[1] === this.to[1]) return;
+    if (this.held || (p[0] === this.to[0] && p[1] === this.to[1])) return;
     const far = dist(...this.at, ...p), gap = this.lastFix ? live.seen - this.lastFix : 0;
     this.lastFix = live.seen;
     this.from = [...this.at]; this.to = p;
@@ -73,7 +73,7 @@ export class YuraMarker {
   private step = (t: number): void => {
     const k = Math.max(0, Math.min(1, (t - this.t0) / this.dur)); // the first frame can be older than the start
     this.place([this.from[0] + (this.to[0] - this.from[0]) * k, this.from[1] + (this.to[1] - this.from[1]) * k]);
-    if (live.st.follow && !this.busy()) {
+    if (live.st.follow && !this.held && !this.busy()) {
       // move the map only when it is visible: at least a pixel. Saves the battery
       const m = this.view.map, c = m.project([this.at[1], this.at[0]]), o = m.project(m.getCenter()), d = Math.hypot(c.x - o.x, c.y - o.y);
       if (d > 140) this.recenter(); else if (d >= 0.8 && !m.isMoving()) m.jumpTo({ center: [this.at[1], this.at[0]] });
@@ -85,6 +85,13 @@ export class YuraMarker {
     if (this.view.busy) return;
     this.view.map.easeTo({ center: [this.at[1], this.at[0]], duration: calm.matches ? 0 : ms, easing: (t) => 1 - (1 - t) ** 3 });
   }
+  /** He goes to a place at once and stays there until his phone tells the next one: the scene and the map show him at the same spot. */
+  hold(at: [number, number], ms: number): void {
+    cancelAnimationFrame(this.raf); this.from = [...this.at]; this.to = at; this.t0 = performance.now(); this.dur = Math.max(1, ms); this.held = true; if (ms) this.raf = requestAnimationFrame(this.step); else this.place(at);
+  }
+  /** He follows his phone again. */
+  free(): void { if (!this.held) return; this.held = false; this.update(); }
+  private held = false;
   /** screen-space direction of travel for the figure, degrees clockwise from "up the screen" */
   facing(): number { return heading() - this.view.map.getBearing(); }
 }

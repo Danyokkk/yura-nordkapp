@@ -74,10 +74,15 @@ export class Pin {
     this.on = true;
     const r = gl(), cv = r.domElement;
     cv.removeAttribute('style'); r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.toneMappingExposure = 1; r.setClearColor(0, 0); this.w = 0;
-    this.feed(); this.draw(0); this.m.el.querySelector('.fig')!.append(cv); this.m.el.dataset.model = '';
+    this.feed(); this.draw(0); this.last?.remove(); this.last = null; this.m.el.querySelector('.fig')!.append(cv); this.m.el.dataset.model = '';
     this.was = performance.now(); this.raf = requestAnimationFrame(this.loop);
   }
-  leave(): void { this.on = false; cancelAnimationFrame(this.raf); }
+  /** The big scene takes the canvas. His last picture stays here while the map is still in sight. */
+  leave(): void {
+    if (this.on) { this.draw(0); const cv = gl().domElement, c = (this.last = document.createElement('canvas')); c.width = cv.width; c.height = cv.height; c.style.cssText = `width:${this.w}px;height:${H}px;left:${cv.style.left};top:${cv.style.top}`; c.getContext('2d')!.drawImage(cv, 0, 0); cv.after(c); }
+    this.on = false; cancelAnimationFrame(this.raf);
+  }
+  private last: HTMLCanvasElement | null = null;
   private size(): void {
     const { w, reach, up } = SHOT[this.shot]; if (w === this.w) return;
     this.w = w; const cv = gl().domElement; gl().setSize(w, H); cv.style.left = -w / 2 + 'px'; cv.style.top = -(H / 2 + DOWN + up) + 'px';
