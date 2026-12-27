@@ -12,11 +12,15 @@ export const bareText = (s: string): string => s.replace(/^\u0001ACTION (.*)\u00
 
 /** a piece of a message: words, or one of Twitch's small pictures */
 export type Part = { text: string } | { emote: string; name: string };
-export interface Say { id: string; user: string; name: string; color: string; host: boolean; /** Twitch's own news: a raid, a gift */ note: boolean; parts: Part[] }
+export interface Say { id: string; user: string; name: string; color: string; host: boolean; /** Twitch's own news: a raid, a gift */ note: boolean; /** the signs beside the name: «subscriber/0» */ signs: string[]; parts: Part[] }
 
 /** the strongest swear words, not the harmless ones that only look alike: небо, себе, страхує */
-const RUDE = /(?<!\p{L})(?:(?:на|по|о|ни|ні|не|до|а|від|от|за|роз|раз|при)?ху[йїєяюеёі]|\p{L}*пизд|\p{L}*п[іi]зд[аеіуюояиьє]|(?:за|на|ви|вы|по|про|від|от|до|у|об|роз|раз|пере|під|при|долбо|довбо|з['’]|в['’]|с[ъь])?(?:[їєеё]|й[оеє])б(?:[аулноиыеёіщ]|ть|(?!\p{L}))|бля(?:[дт]|(?!\p{L}))|\p{L}*п[иі]д[ао]р(?!у)|н[иі]г+ер(?!і|и[яї])|nigg(?:er|a)|fagg?ot)\p{L}*/giu;
-export const soft = (s: string): string => s.replace(RUDE, (w) => w[0] + '***');
+const RUDE = /(?<!\p{L})(?:(?:на|по|о|ни|ні|не|до|а|від|от|за|роз|раз|при)?ху[йїєяюеёі]|\p{L}*пизд|\p{L}*п[іi]зд[аеіуюояиьє]|(?:за|на|ви|вы|по|про|від|от|до|у|об|роз|раз|пере|під|при|долбо|довбо|з['’]|в['’]|с[ъь])?(?:[їєеё]|й[оеє])б(?!анкс)(?:[аулноиыеёіщ]|ть|(?!\p{L}))|бля(?:[дт]|(?!\p{L}))|\p{L}*п[иі]д[ао]р(?!у)|н[иі]г+ер(?!і|и[яї])|nigg(?:er|a)|fagg?ot|\p{L}*p[iy]zd|(?:na|ni|po|o)?k?[hx]u[iy](?!\p{L})|blya(?:[td]|(?!\p{L}))|(?:za|na|vy|ot|do|po|pro|u|ob)?[yj]?eb(?:at|an(?!k)|al|uc)|pid[ao]r)\p{L}*/giu;
+const mask = (w: string): string => w[0] + '***';
+/** The word without tricks: «бляяя» is stretched, «хyй» is written with a Latin «y». Two equal consonants are nothing special: піддашшя. */
+const TWINS: Record<string, string> = { a: 'а', c: 'с', e: 'е', i: 'і', o: 'о', p: 'р', x: 'х', y: 'у' };
+const plain = (w: string): string => (/\p{Script=Cyrillic}/u.test(w) ? w.replace(/[aceiopxy]/gi, (c) => TWINS[c.toLowerCase()]) : w).replace(/([аеєиіїоуюяыэёaeiouy])\1+|(\p{L})\2\2+/giu, '$1$2');
+export const soft = (s: string): string => s.replace(RUDE, mask).replace(/\p{L}+/gu, (w) => { const p = plain(w); return p === w || p.search(RUDE) < 0 ? w : mask(w); });
 /** Addresses are shown short and lead nowhere: a chat full of strangers is no place to click. */
 const words = (s: string): string => soft(s).replace(/https?:\/\/(?:www\.)?([^\s/]+)(\/\S*)?/gi, (_, host: string, path = '') => host + (path.length > 14 ? '/…' : path)).replace(/\p{M}{4,}/gu, '');
 /** emotes: «25:0-4,12-16/1902:6-10», counted in whole characters */
@@ -31,8 +35,8 @@ const HUES = ['#ff7a59', '#5fc4ff', '#ffd166', '#8ee07a', '#c9a2ff', '#ff8fb8', 
 /** One message for the page. Null: nothing to show, such as a command to a robot or the robot's answer. */
 export function say(l: Line): Say | null {
   const user = l.tag('user-id'), id = l.tag('id'), name = l.tag('display-name') || l.tag('login'); if (!user || !id || !name) return null;
-  const base = { id, user, name, color: /^#[\da-f]{6}$/i.test(l.tag('color')) ? l.tag('color') : HUES[+user.slice(-3) % HUES.length], host: /broadcaster/.test(l.tag('badges')) };
-  if (l.command === 'PRIVMSG') { const t = bareText(l.text).trim(); return !t || t[0] === '!' || /bot-badge/.test(l.tag('badges')) ? null : { ...base, note: false, parts: cut(bareText(l.text), l.tag('emotes')) }; }
+  const base = { id, user, name, color: /^#[\da-f]{6}$/i.test(l.tag('color')) ? l.tag('color') : HUES[+user.slice(-3) % HUES.length], host: /broadcaster/.test(l.tag('badges')), signs: [] as string[] };
+  if (l.command === 'PRIVMSG') { const t = bareText(l.text).trim(); return !t || t[0] === '!' || /bot-badge/.test(l.tag('badges')) ? null : { ...base, note: false, signs: l.tag('badges').split(',').filter((b) => /^[\w-]+\/[\w-]+$/.test(b)).slice(0, 4), parts: cut(bareText(l.text), l.tag('emotes')) }; }
   if (l.command !== 'USERNOTICE') return null;
   const n = (k: string): number => +l.tag('msg-param-' + k) || 0, months = n('cumulative-months'), gifts = n('mass-gift-count'), people = n('viewerCount');
   const news = { sub: 'підтримує канал підпискою', resub: `підтримує канал уже ${months} ${plural(months, 'місяць', 'місяці', 'місяців')}`, submysterygift: `дарує глядачам ${gifts} ${plural(gifts, 'підписку', 'підписки', 'підписок')}`, raid: `приводить ${km(people)} ${plural(people, 'глядача', 'глядачів', 'глядачів')}` }[l.tag('msg-id')];

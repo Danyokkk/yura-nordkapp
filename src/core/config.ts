@@ -1,6 +1,7 @@
 // Challenge settings. Every number here matches the original site: change it in one place only.
 export const PULL_KEY = '08up5m0tv8gtwt92'; // public rtirl pull key: gives the location even when the stream is offline
 export const TWITCH = 'bilyiiii';
+export const TWITCH_ID = '596550378'; // the number of the channel, 7TV asks for it
 export const NAME = 'Юра Білий';
 
 export const START = Date.parse('2026-12-17T14:00:00+02:00');

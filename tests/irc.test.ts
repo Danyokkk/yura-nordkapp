@@ -11,6 +11,7 @@ test('a message is taken apart', () => {
   assert.deepEqual(m.parts, [{ text: 'Привіт: як ти?' }]);
   assert.deepEqual(shown(msg('\u0001ACTION махає\u0001'))!.parts, [{ text: 'махає' }]);
   assert.equal(shown(msg('Доброго ранку').replace('badges=;', 'badges=broadcaster/1,subscriber/0;'))!.host, true);
+  assert.deepEqual(shown(msg('Привіт').replace('badges=;', 'badges=subscriber/0,went-outside/1,<b>/1,x;'))!.signs, ['subscriber/0', 'went-outside/1']);
   assert.match(shown(msg('без кольору').replace('#1E90FF', ''))!.color, /^#[\da-f]{6}$/);
 });
 test('little pictures stand where Twitch says, counted in whole characters', () => {
@@ -29,6 +30,8 @@ test('strong swear words are masked, words that only look alike are not', () => 
   for (const w of ['небо', 'себе', 'треба', 'страхує', 'психує', 'хлеб', 'поїзд', 'Нігерія', 'ребро', 'дебати', 'веб', 'обід', 'хуртовина', 'подарую', 'блякла', 'потреба', 'Ебро', 'обедать', 'худі', 'похід', 'пізній', 'підозра', 'підрахунок', 'підписка', 'йод', 'район', 'бойова', 'знайомий', 'двойка', 'найбільше', 'з\'їв', 'обʼїзд', 'не худий', 'незабаром', 'небіж']) assert.equal(soft(w), w);
   for (const w of ['хуй', 'нахуй', 'Охуєнно', 'пиздець', 'пізда', 'їбать', 'єбать', 'ебаный', 'заєбісь', 'наебал', 'долбоёб', 'бля', 'блядь', 'блять', 'підор', 'пидорас', 'уйебан', 'уйобок', 'йобаний', 'нехуй', 'съебался', 'выебывается']) assert.equal(soft(w), w[0] + '***');
   assert.equal(soft('та їбать, як холодно!'), 'та ї***, як холодно!');
+  for (const w of ['бляя', 'бляяяяяя', 'БЛЯЯЯТЬ', 'хуууй', 'пиииздец', 'піздааа', 'хyй', 'xуй', 'пiзда', 'нaxyй', 'єбaaaть', 'їїїбать', 'підоооор', 'pizdec', 'pizdaaa', 'nahuy', 'xuy', 'blyat', 'blya', 'zaebal', 'yebany', 'pidor']) assert.equal(soft(w), w[0] + '***', w);
+  for (const w of ['Анна', 'піддався', 'піддорожжя', 'піддашшя', 'Піддар’я', 'зоопарк', 'Ebanks', 'Ебанкс', 'xудi', 'Pіzza', 'підданий', 'беззвучно', 'віддає', 'оббіг', 'введення', 'тааак', 'неее', 'Юрааа', 'даввай', 'Huittinen', 'Nebula', 'eBay', 'zebra', 'debate', 'Sebastian', 'Esteban', 'rebate', 'Pizza', 'Hubby', 'hey', 'huge', 'Blyth', 'rebel', 'Ebba']) assert.equal(soft(w), w, w);
 });
 test('news of the channel in Ukrainian', () => {
   const news = (id: string, more: string): string => `@badges=;color=;display-name=Hanna;emotes=;id=n-1;login=hanna;user-id=55;msg-id=${id};${more};system-msg=x\\sy :tmi.twitch.tv USERNOTICE #channel`;
