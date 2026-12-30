@@ -1,4 +1,5 @@
 import { CP_KM, TOTAL, V_MAX } from './config.ts';
+import { KYIV } from './format.ts';
 
 export interface Stop {
   name: string;
@@ -60,6 +61,10 @@ export function project(lat: number, lon: number): Projection {
   return best!;
 }
 
+const far = new WeakMap<ArrayLike<number>, number>();
+/** km on the route of a point of the track. Remembered: statistics and simulation both ask for all of them. */
+export function kmOf(p: ArrayLike<number>): number { let k = far.get(p); if (k == null) far.set(p, (k = project(p[0], p[1]).km)); return k; }
+
 export function pointAt(km: number): [number, number] {
   let i = 1;
   while (i < LAST && CUM[i] < km) i++;
@@ -106,7 +111,7 @@ export interface Land {
 }
 // lat, lon: the point where Yura enters the country (for Ukraine, the start)
 const LAND_RAW: [string, string, string, string, string, string, number, number][] = [
-  ['ua', 'Україна', 'в Україні', 'Україною', 'Україна', 'Europe/Kyiv', 50.45, 30.52],
+  ['ua', 'Україна', 'в Україні', 'Україною', 'Україна', KYIV, 50.45, 30.52],
   ['pl', 'Польща', 'у Польщі', 'Польщею', 'Polska', 'Europe/Warsaw', 49.797, 22.947],
   ['de', 'Німеччина', 'у Німеччині', 'Німеччиною', 'Deutschland', 'Europe/Berlin', 51.7, 14.72],
   ['dk', 'Данія', 'у Данії', 'Данією', 'Danmark', 'Europe/Copenhagen', 54.81, 9.34],

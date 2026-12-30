@@ -6,7 +6,8 @@ import { icon } from './icons.ts';
 
 const KEY = 'yuraSide', root = document.documentElement, ears: ((rest: boolean) => void)[] = [];
 let off = false, timer = 0, tab: HTMLButtonElement | null = null;
-try { off = localStorage.getItem(KEY) === 'off'; } catch { /* private mode */ }
+off = innerWidth < 350; // on the narrowest phones his name and the picture of the stream do not fit side by side
+try { const kept = localStorage.getItem(KEY); if (kept) off = kept === 'off'; } catch { /* private mode */ }
 
 /** The visitor has put it away. While he does not stream there is nothing to put away. */
 export const sideOff = (): boolean => off && !!stream.since;

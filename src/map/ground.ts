@@ -1,5 +1,6 @@
 // Talks to the worker that builds what lies close to the ground: houses, lamps and trees of a tile, and pictures of the land under snow.
 import { addProtocol } from 'maplibre-gl';
+import { lite } from '../core/device.ts';
 import type { AskSnow, AskTown, Town } from './ground.worker.ts';
 
 type Ask = Omit<AskTown, 'id'> | Omit<AskSnow, 'id'>;
@@ -17,7 +18,7 @@ function ask<T>(q: Ask, signal?: AbortSignal): Promise<T> {
   });
 }
 function start(): Worker {
-  const w = new Worker(new URL('./ground.worker.ts', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./ground.worker.ts', import.meta.url), { type: 'module', name: lite ? 'lite' : 'full' });
   w.onmessage = (e: MessageEvent<{ id: number; ok?: never; no?: string }>) => { const { id, ok, no } = e.data, q = open.get(id); if (!q) { (ok as unknown as ImageBitmap | undefined)?.close?.(); return; } open.delete(id); if (no != null) q.no(Error(no)); else q.ok(ok as never); };
   w.onerror = () => { for (const q of open.values()) q.no(Error('worker')); open.clear(); };
   return w;

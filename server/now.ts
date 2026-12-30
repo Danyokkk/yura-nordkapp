@@ -1,6 +1,7 @@
 // Puts the first answer together. Every part may be missing: a silent source leaves its field empty and nothing else.
 import shapes from '../public/data/lands.json' with { type: 'json' };
 import { TILES } from '../src/core/config.ts';
+import type { Doze } from '../src/core/doing.ts';
 import { dist } from '../src/core/route.ts';
 import type { TrackPt } from '../src/core/track.ts';
 import { home, local, where, type Spot } from '../src/core/where.ts';
@@ -27,6 +28,8 @@ export interface Sources {
   goal?(): Promise<number | null>;
   /** he is known to live in a flat at this place, see stay.ts */
   flat?(lat: number, lon: number): Promise<boolean>;
+  /** the picture of his stream has not changed for long, see watch.ts */
+  sleep?(lat: number, lon: number): Promise<Doze | null>;
 }
 
 useShapes(shapes as unknown as Shapes);
@@ -75,13 +78,14 @@ export async function answer(s: Sources, now = Date.now()): Promise<Now> {
   let silent = false as boolean; const [phone, last, tiles, goal] = await Promise.all([s.phone().catch(() => { silent = true; return null; }), s.last(), s.tiles().catch(() => null), s.goal?.().catch(() => null) ?? null]);
   const p: Raw = phone ?? { lat: last[0], lon: last[1], at: last[2] * 1e3, kmh: null, heading: null, alt: null, car: false };
   const since = Math.min(now, dist(last[0], last[1], p.lat, p.lon) < 0.15 ? last[2] * 1e3 : p.at), still = stands(p, since, now), land = landAt(p.lat, p.lon), flat = still && !!phone && !!(await s.flat?.(p.lat, p.lon).catch(() => false));
-  const [place, all, heard] = await Promise.all([
+  const [place, all, heard, doze] = await Promise.all([
     tiles ? s.place(tiles, p.lat, p.lon).catch(() => null) : null,
     flat ? [{ kind: 'flat' as const, name: null, m: 0, known: true }] : still && phone ? s.spots(tiles, p.lat, p.lon).catch(() => []) : [], // when he hides where he is, nobody guesses it either
     still && phone ? s.heard(p.lat, p.lon).catch(() => null) : null,
-  ]);
+    still && phone ? s.sleep?.(p.lat, p.lon).catch(() => null) ?? null : null,
+  ]), spots = best(all, p, since, now, land?.tz, heard);
   return {
     lat: p.lat, lon: p.lon, at: Math.min(p.at, now), kmh: p.kmh, heading: p.heading, alt: p.alt, car: p.car, ...(p.still && { still: true }), hidden: !phone, ...(silent && { silent }), since,
-    place, land: land?.id ?? null, goal, spots: best(all, p, since, now, land?.tz, heard), heard, tiles,
+    place, land: land?.id ?? null, goal, spots, heard, tiles, ...(doze && spots.some((x) => x.kind === 'flat' || x.kind === 'hotel') && { sleep: doze }),
   };
 }

@@ -1,5 +1,5 @@
 import { DEAD, START } from './config.ts';
-import { project } from './route.ts';
+import { kmOf } from './route.ts';
 import type { TrackPt } from './track.ts';
 
 /**
@@ -28,7 +28,7 @@ export function hourly(trk: TrackPt[], now: number): Float32Array {
   const n = Math.max(1, Math.floor((now - START) / H)), out = new Float32Array(n);
   let best = 0, first = true;
   for (const p of trk) {
-    const km = project(p[0], p[1]).km, h = Math.floor((p[2] * 1e3 - START) / H);
+    const km = kmOf(p), h = Math.floor((p[2] * 1e3 - START) / H);
     if (first) { first = false; best = Math.max(best, Math.min(km, 60)); }
     if (km > best) {
       if (km - best < 400 && h >= 0 && h < n) out[h] += km - best;

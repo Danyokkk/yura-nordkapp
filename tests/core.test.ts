@@ -6,7 +6,7 @@ import { CUM, LANDS, LAST, R, cpIdx, cpKm, dist, lands, nextIdx, parseState, poi
 import { chance, mode, speedOf, type Fix } from '../src/core/pace.ts';
 import { cleanTrack, gpx, journey, merge, parseTrack, record, roadKm, trackAt, trackCum, type TrackPt } from '../src/core/track.ts';
 import { dhms, fmtTemp, plural, span, uptimeMs } from '../src/core/format.ts';
-import { RoadPlanner, along, decode, nearest, type RoadPt } from '../src/core/roads.ts';
+import { RoadPlanner, along, decode, looks, nearest, type RoadPt } from '../src/core/roads.ts';
 import { auroraReach, dayInfo, moonPos, sunPos } from '../src/core/sun.ts';
 import { forecast } from '../src/core/forecast.ts';
 import { snowLoad } from '../src/data/weather.ts';
@@ -234,4 +234,11 @@ test('roads: bends are kept, and he follows them from one place to the next', ()
   const back = along(all, b, a)!; assert.ok(Math.abs(back.length - w.length) < 2 && back[1][1] > back.at(-2)![1]);
   assert.equal(along(all, [65, 22.1], b), null); // he is not on this road
   assert.equal(along(all, a, a)!.length, 2);
+  // where he looks on the way: along the road, also when his phone puts him 25 metres beside it at the end
+  const km = (l: [number, number][]) => { let s = 0; return l.map((p, i) => [p[0], p[1], (s += i ? Math.hypot((p[0] - l[i - 1][0]) * 111.32, (p[1] - l[i - 1][1]) * k) : 0)]); }, off: [number, number] = [b[0] + 0.025 / 111.32, b[1]];
+  const l = looks(km(along(all, a, off)!), 90)!; near(l[0], 0, 3); near(l.at(-1)!, 90, 3); assert.ok(l.every((d) => d >= 0 && d < 93) && l.some((d) => d > 30 && d < 60), l.map(Math.round).join(' '));
+  // the scene had driven him 300 metres ahead, then he is put back to what his phone told: he keeps looking where he drives
+  const ahead = [65 + 1.2 / 111.32, 22 + 0.9 / k]; assert.equal(looks(km(along(all, ahead, b)!), 90), null); assert.ok(looks(km(along(all, b, ahead)!), 90)); assert.ok(looks(km(along(all, ahead, b)!), 270), 'really turned around: his phone says so too'); assert.ok(looks(km(along(all, ahead, b)!), null));
+  // the bend itself is no turning around: at its end his phone looks to the east, he came from the south
+  assert.ok(looks(km(along(all, a, [65 + 1.2 / 111.32, 22 + 0.24 / k])!), 90)); const east = (m: number): [number, number] => [b[0], b[1] + m / 1000 / k]; assert.equal(looks(km([east(0), east(10), east(20)]), 90), null, 'a few metres tell nothing'); assert.equal(looks(km([east(0), east(500)]), 90), null);
 });

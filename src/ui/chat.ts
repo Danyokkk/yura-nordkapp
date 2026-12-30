@@ -57,7 +57,7 @@ function draw(p: Piece, tall: number): Node {
 /** the small signs before the name: from Twitch, then from 7TV */
 function badges(m: Say): HTMLElement | null {
   const box = document.createElement('span'), n = devicePixelRatio > 1.2 ? 2 : 1, add = (src: string, title: string): void => box.append(picture(src, title, 17, 17, (i) => i.remove())); box.className = 'chat-b';
-  for (const s of m.signs) { const [set, v] = s.split('/'), [title = '', pic] = signs.get(set) ?? [], id = typeof pic === 'object' ? pic[Object.hasOwn(pic, v) ? v : 0] : pic; if (id) add(`https://static-cdn.jtvnw.net/badges/v1/${id}/${n}`, title); }
+  for (const s of m.signs) { const [set, v] = s.split('/'), [title = '', pic] = signs.get(set) ?? [], id = typeof pic === 'object' ? pic[Object.prototype.hasOwnProperty.call(pic, v) ? v : 0] : pic; if (id) add(`https://static-cdn.jtvnw.net/badges/v1/${id}/${n}`, title); }
   const own = m.note ? undefined : signOf(m.user); if (own) add(`https://cdn.7tv.app/badge/${own.id}/${n}x${own.moves && still() ? '_static' : ''}.webp`, own.title);
   return box.firstChild ? box : null;
 }

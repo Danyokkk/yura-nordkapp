@@ -2,43 +2,28 @@
 // Four squares around him, each four times as wide as the one before, are kept on the graphics card as layers of one picture.
 import { ClampToEdgeWrapping, DataTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, OrthographicCamera, PlaneGeometry, RGBAFormat, Scene, ShaderMaterial, Texture, UnsignedByteType, Vector3, WebGLArrayRenderTarget } from 'three';
 import type { VectorTile } from '@mapbox/vector-tile';
-import { bitmap, board, points, trusted } from '../../data/relief.ts';
+import { bitmap } from '../../data/asked.ts';
+import { board, points, trusted } from '../../data/relief.ts';
+import { pictureAt } from '../../data/tiles.ts';
 import type { Get } from '../../data/around.ts';
 import type { Frame } from '../../core/frame.ts';
 import { gl, lite, onBack } from '../gl.ts';
+import { askSheet, wake } from '../beside.ts';
 import { task } from '../prepare.ts';
+import { LEVELS, PX, SHEET, STEPS, ZOOM } from './reach.ts';
+import { sheet } from './sheet.ts';
 
-export const PICTURE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-export const LEVELS = 4;
-/** zoom of the pictures and of the map sheets in every square */
-const ZOOM = [17, 15, 13, 11], SHEET = [14, 14, 12, 10];
-/** so many picture tiles fit across one square */
-const ACROSS = lite ? 2 : 4, PX = 256 * ACROSS;
 
 /** points of a drawn sheet along its side */
 export const MASK_PX = lite ? 512 : 1024;
 export interface Mask { tex: Texture; /** red: water (half: lakes and rivers, full: the sea), green: forest, blue: roads and houses */ px: Uint8ClampedArray; n: number }
-const WIDTH: Record<string, number> = { motorway: 11, trunk: 9, primary: 8, secondary: 7, tertiary: 6.5, minor: 5.5, service: 4, track: 2.6, path: 0, rail: 3 };
 /** one drawing board per size: what is drawn is read at once and only the points are kept */
 const boards = new Map<number, ReturnType<typeof board>>();
-/** Draws water, forest and roads of a map tile into the three colours of a picture; metres: how wide the tile is. */
-export function mask(t: VectorTile, metres: number, size = MASK_PX): Mask {
-  const own = !trusted(), c = (own ? null : boards.get(size)) ?? board(size, size), k = size / 4096; if (!own) boards.set(size, c); c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.fillRect(0, 0, size, size); c.globalCompositeOperation = 'lighten'; c.lineCap = 'round'; c.lineJoin = 'round';
-  const each = (name: string, f: (p: Record<string, string | number | boolean>, path: () => void, type: number) => void): void => {
-    const L = t.layers[name]; for (let i = 0; i < (L?.length ?? 0); i++) { const v = L.feature(i), s = (size / (v.extent || 4096)); f(v.properties, () => { c.beginPath(); for (const r of v.loadGeometry()) { r.forEach((p, j) => (j ? c.lineTo(p.x * s, p.y * s) : c.moveTo(p.x * s, p.y * s))); if (v.type === 3) c.closePath(); } }, v.type); }
-  };
-  const m = 4096 / metres * k; // points of the picture per metre
-  each('landcover', (p, path, type) => { if (type !== 3) return; const g = p.class === 'wood' ? 255 : p.subclass === 'scrub' || p.subclass === 'heath' ? 60 : p.class === 'wetland' ? 45 : 0; if (g) { path(); c.fillStyle = `rgb(0,${g},0)`; c.fill('evenodd'); } });
-  each('landuse', (p, path, type) => { if (type === 3 && p.class === 'residential') { path(); c.fillStyle = 'rgb(0,34,0)'; c.fill('evenodd'); } }); // gardens
-  each('water', (p, path, type) => { if (type !== 3 || p.brunnel === 'tunnel') return; path(); c.fillStyle = p.class === 'ocean' ? '#f00' : 'rgb(140,0,0)'; c.fill('evenodd'); });
-  each('waterway', (p, path) => { const w = p.class === 'river' ? 9 : p.class === 'canal' ? 6 : 1.6; if (p.brunnel === 'tunnel' || w * m < 0.5) return; path(); c.strokeStyle = 'rgb(140,0,0)'; c.lineWidth = w * m; c.stroke(); });
-  each('transportation', (p, path, type) => {
-    if (p.brunnel === 'tunnel') return; if (type === 3) { path(); c.fillStyle = '#00f'; c.fill(); return; }
-    const w = WIDTH[('' + p.class).replace('_construction', '')] ?? 0; if (!w) return; path(); c.strokeStyle = p.class === 'track' ? 'rgb(0,0,120)' : '#00f'; c.lineWidth = Math.max(w * m, 0.8); c.stroke();
-  });
-  each('building', (_, path, type) => { if (type !== 3) return; path(); c.fillStyle = 'rgb(0,0,90)'; c.fill(); });
-  const px = c.getImageData(0, 0, size, size).data, tex = own ? new Texture(c.canvas as HTMLCanvasElement) : new DataTexture(px, size, size); tex.flipY = false; tex.minFilter = tex.magFilter = LinearFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
-  return { tex, px, n: size };
+/** Beside the page where that is possible. Browsers that change what is read from a picture get the drawing itself. */
+async function mask(t: { t: VectorTile; raw?: Uint8Array }, metres: number, size: number): Promise<Mask> {
+  const own = !trusted(); let px = own || !t.raw ? null : await askSheet(t.raw, metres, size), cv: HTMLCanvasElement | null = null;
+  if (!px) { await task(); const c = (own ? null : boards.get(size)) ?? board(size, size); if (!own) boards.set(size, c); sheet(c, t.t, metres, size); px = c.getImageData(0, 0, size, size).data; cv = c.canvas as HTMLCanvasElement; }
+  const tex = own ? new Texture(cv!) : new DataTexture(px, size, size); tex.flipY = false; tex.minFilter = tex.magFilter = LinearFilter; tex.generateMipmaps = false; tex.needsUpdate = true; return { tex, px, n: size };
 }
 
 interface Tile { z: number; x: number; y: number; tex: Texture | null; wait: Promise<void> | null; px: Uint8ClampedArray | null }
@@ -54,15 +39,15 @@ export class Cover {
     this.f = f; this.get = get;
     this.rt = new WebGLArrayRenderTarget(PX, PX, LEVELS * 2, { type: UnsignedByteType, format: RGBAFormat, depthBuffer: false, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, anisotropy: lite ? 2 : 8 });
     this.u = { uCov: { value: this.rt.texture }, uLev: { value: Array.from({ length: LEVELS }, () => new Vector3(1e9, 1e9, 1)) } };
-    this.off = onBack(() => { for (const a of this.at) a.stale = 3; });
+    this.off = onBack(() => { for (const a of this.at) a.stale = 3; }); wake('sheet');
   }
   dispose(): void { this.gone = true; this.off(); this.rt.dispose(); for (const t of this.pics.values()) { (t.tex?.image as ImageBitmap | undefined)?.close?.(); t.tex?.dispose(); } for (const m of this.masks.values()) m.m?.tex.dispose(); this.pics.clear(); this.masks.clear(); for (const q of this.pool) (q.material as ShaderMaterial).dispose(); }
 
-  /** Asks for everything around a place. The nearest squares come first; the promise is the first two. */
+  /** Asks for everything around a place. The nearest squares come first; the promise is the ground around him, and the next square when it comes soon after it. */
   async need(x: number, z: number): Promise<void> {
     const f = this.f, first: Promise<void>[] = [];
     for (let i = 0; i < LEVELS; i++) {
-      const n = 2 ** ZOOM[i], step = 32, mx = f.mx(x) * n * 256, my = f.my(z) * n * 256, a = this.at[i], far = PX / 8;
+      const n = 2 ** ZOOM[i], step = STEPS, mx = f.mx(x) * n * 256, my = f.my(z) * n * 256, a = this.at[i], far = PX / 8;
       if (Number.isNaN(a.cx) || Math.abs(mx - a.cx) > far || Math.abs(my - a.cy) > far) { a.cx = Math.round(mx / step) * step; a.cy = Math.round(my / step) * step; a.stale = 3; }
       const h = PX / 2, jobs: Promise<void>[] = [];
       for (let ty = Math.floor((a.cy - h) / 256); ty <= Math.floor((a.cy + h - 1) / 256); ty++) for (let tx = Math.floor((a.cx - h) / 256); tx <= Math.floor((a.cx + h - 1) / 256); tx++) jobs.push(this.picture(ZOOM[i], tx, ty, i));
@@ -71,14 +56,14 @@ export class Cover {
       if (i === 1) await Promise.race([all, new Promise((r) => setTimeout(r, 900))]); // the horizon waits until the ground at his feet is here
       if (this.gone) return;
     }
-    this.forget(); await Promise.all(first);
+    this.forget(); await first[0]; await Promise.race([first[1], new Promise((r) => setTimeout(r, 350))]);
   }
   /** the metres one square covers */
   span(i: number): { w: number; e: number; n: number; s: number } { const f = this.f, q = 2 ** ZOOM[i] * 256, a = this.at[i], h = PX / 2; return { w: f.x((a.cx - h) / q), e: f.x((a.cx + h) / q), n: f.z((a.cy - h) / q), s: f.z((a.cy + h) / q) }; }
   private picture(z: number, x: number, y: number, level: number): Promise<void> {
     const k = `${z}/${x}/${y}`; let t = this.pics.get(k); if (t?.wait) return t.wait;
     t = { z, x, y, tex: null, wait: null, px: null }; this.pics.set(k, t); const me = t;
-    return (t.wait = bitmap(PICTURE.replace('{z}', '' + z).replace('{y}', '' + y).replace('{x}', '' + x)).then(async (b) => {
+    return (t.wait = bitmap(pictureAt(z, x, y)).then(async (b) => {
       if (!b || this.gone) return;
       if (level < 2) me.px = await points(b).catch(() => null);
       const tex = new Texture(b); tex.flipY = false; tex.minFilter = tex.magFilter = LinearFilter; tex.generateMipmaps = false; tex.needsUpdate = true; me.tex = tex; this.at[level].stale |= 1;
@@ -87,7 +72,7 @@ export class Cover {
   private sheet(z: number, x: number, y: number, level: number): Promise<void> {
     const k = `${z}/${x}/${y}`, was = this.masks.get(k); if (was) { if (was.wait) return was.wait; }
     const me: { m: Mask | null; wait: Promise<void> | null; z: number; x: number; y: number } = { m: null, wait: null, z, x, y }; this.masks.set(k, me);
-    return (me.wait = this.get(z, x, y).then(async (a) => { await task(); if (this.gone) return; me.m = mask(a.t, this.f.k / 2 ** z, z === 14 ? MASK_PX : 512); for (let i = 0; i < LEVELS; i++) if (SHEET[i] === z) this.at[i].stale |= 2; void level; this.version++; }).catch(() => { this.masks.delete(k); }));
+    return (me.wait = this.get(z, x, y).then(async (a) => { if (this.gone) return; const m = await mask(a, this.f.k / 2 ** z, z === 14 ? MASK_PX : 512); if (this.gone) { m.tex.dispose(); return; } me.m = m; for (let i = 0; i < LEVELS; i++) if (SHEET[i] === z) this.at[i].stale |= 2; void level; this.version++; }).catch(() => { this.masks.delete(k); }));
   }
   private forget(): void {
     for (const [k, t] of this.pics) { const i = ZOOM.indexOf(t.z), a = this.at[i], far = PX * 0.5 + 600; if (Math.abs(t.x * 256 + 128 - a.cx) > far || Math.abs(t.y * 256 + 128 - a.cy) > far) { (t.tex?.image as ImageBitmap | undefined)?.close?.(); t.tex?.dispose(); this.pics.delete(k); } }

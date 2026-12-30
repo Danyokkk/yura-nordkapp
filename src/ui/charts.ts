@@ -1,8 +1,8 @@
 // Two small charts and a daylight strip. Plain SVG, one axis each, a value on hover or touch, and a table for screen readers.
 import { DEAD, START } from '../core/config.ts';
 import { HORIZON, sunPos } from '../core/sun.ts';
-import { project } from '../core/route.ts';
-import { fmtDate, fmtTime, fmtTimeIn, fmtWhen, km } from '../core/format.ts';
+import { kmOf } from '../core/route.ts';
+import { KYIV, fmtDate, fmtTime, fmtTimeIn, fmtWhen, km } from '../core/format.ts';
 import { live, numbers, pos, simulation, stats } from '../live.ts';
 import { h } from './dom.ts';
 
@@ -35,7 +35,7 @@ export function fanChart(box: HTMLElement): void {
   // real progress, one point per hour, scaled so that its end agrees with the road distance shown above
   const real: [number, number][] = [[START, 0]];
   let best = 0, next = 0;
-  for (const p of live.trk) { const k = project(p[0], p[1]).km, t = p[2] * 1e3; if (k > best && k - best < 400) best = k; if (t >= next) { real.push([Math.max(START, t), best]); next = t + 36e5; } }
+  for (const p of live.trk) { const k = kmOf(p), t = p[2] * 1e3; if (k > best && k - best < 400) best = k; if (t >= next) { real.push([Math.max(START, t), best]); next = t + 36e5; } }
   const f = best > 0 ? n.done / best : 1, line = real.map(([t, k]) => [t, k * f] as [number, number]);
   line.push([now, n.done]);
   const path = (a: [number, number][]) => a.map(([t, k], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)} ${y(k).toFixed(1)}`).join('');
@@ -84,7 +84,7 @@ export function daysChart(box: HTMLElement): void {
 
 /** 24 hours at his place, coloured by the height of the sun. */
 export function lightStrip(box: HTMLElement): void {
-  const now = Date.now(), [la, lo] = pos(), tz = live.land?.tz ?? 'Europe/Kyiv';
+  const now = Date.now(), [la, lo] = pos(), tz = live.land?.tz ?? KYIV;
   const local = new Date(new Date(now).toLocaleString('en-US', { timeZone: tz })), mid = now - (local.getHours() * 36e5 + local.getMinutes() * 6e4 + local.getSeconds() * 1e3);
   const col = (a: number) => (a > 6 ? '#8fc4f2' : a > HORIZON ? '#f7c58f' : a > -6 ? '#6f86bd' : a > -12 ? '#34507e' : '#14233c');
   const stops = Array.from({ length: 49 }, (_, i) => `${col(sunPos(mid + i * 18e5, la, lo).alt)} ${((i / 48) * 100).toFixed(1)}%`);

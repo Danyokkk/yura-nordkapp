@@ -14,7 +14,7 @@ void main() {
   float R = .42 + .02 * -p.z, a = 6.2831853 * j / 16., o = 0.;
   vec2 k = vec2(uProj[0][0], uProj[1][1]) * .5 * R / -p.z; k = min(k, vec2(.12, .2));
   for (int i = 0; i < 14; i++) { float t = (float(i) + fract(j * .618 + .3)) / 14., b = a + float(i) * 2.39996; vec3 v = viewAt(vUv + vec2(cos(b), sin(b)) * t * k) - p; float d2 = dot(v, v);
-    o += max(0., dot(v, n) - .012 - .0016 * -p.z) / (d2 + .012) * smoothstep(R * R * 1.4, R * R * .25, d2) * R; }
+    o += max(0., dot(v, n) - .012 - .0016 * -p.z) / (d2 + .012) * (1. - smoothstep(R * R * .25, R * R * 1.4, d2)) * R; }
   gl_FragColor = vec4(vec3(clamp(1. - o * .16, 0., 1.)), 1.);
 }`;
 /** 4 by 4 points in four reads; the picture moves by half a point, the last step moves it back */

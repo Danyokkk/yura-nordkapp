@@ -11,13 +11,13 @@ export interface Palette {
   sky: string; horizon: string; fog: string;
   /** what the night lays over the picture of the real ground, and how much of it */
   veil: string; veilA: number;
-  done: string; doneCase: string; next: string; nextCase: string; plan: string; gps: string;
+  done: string; doneCase: string; next: string; plan: string; gps: string;
 }
 type Colors = Omit<Palette, 'dark'>;
 
 const route = {
-  dark: { done: '#4D9BFF', doneCase: '#F4F9FF', next: '#FF7A2B', nextCase: '#FFF1E6', plan: '#FFB184', gps: '#BFD9FF' },
-  light: { done: '#1C64D8', doneCase: '#FFFFFF', next: '#F2570F', nextCase: '#FFFFFF', plan: '#E0672C', gps: '#0B3E94' },
+  dark: { done: '#4D9BFF', doneCase: '#FAF6F2', next: '#FF7A2B', plan: '#FFB184', gps: '#BFD9FF' },
+  light: { done: '#1C64D8', doneCase: '#FFFFFF', next: '#F2570F', plan: '#E0672C', gps: '#0B3E94' },
 };
 // [sun altitude, colours]
 const DARK: [number, Colors][] = [
@@ -66,6 +66,12 @@ const LIGHT: [number, Colors][] = [
     veil: '#FFFFFF', veilA: 0.0, sky: '#74B2EC', horizon: '#E8F2FA', fog: '#F0F5F9', ...route.light,
   }],
 ];
+
+/** The light map: bright at any hour, few and clear colours. Its roads have no edges, so they are darker than the land. */
+export const EASY: Palette = {
+  ...LIGHT[2][1], dark: false, land: '#F4F7FA', town: '#DFE6EE', townOpacity: 0.62, water: '#B4D6F0', road: '#C2CEDB', roadBig: '#9FB2C7', border: '#6F86A3', label2: '#43566D', waterLabel: '#2F6592', hill: 0, veilA: 0,
+  sky: '#9CC9F0', horizon: '#EAF3FB', fog: '#F2F7FB',
+};
 
 const ch = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16) / 255;
 const lin = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);

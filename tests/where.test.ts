@@ -26,8 +26,9 @@ test('where: one place next to him is a fact, a neighbour makes it a choice', ()
   assert.equal(where([s('fuel', 'St1', 10, { staff: false })], still(1), null).sure, 'no', 'pumps without a room are no place to stay');
 });
 test('where: a point that was sent on the way is no fact', () => {
-  assert.notEqual(where([s('fuel', 'Circle K', 30)], still(1, 90, false), null).sure, 'yes');
-  assert.equal(where([s('fuel', 'Circle K', 30)], still(1, 110, false), null).sure, 'open');
+  for (const v of [50, 90, 110]) assert.equal(where([s('fuel', 'Circle K', 30)], still(1, v, false), null).sure, 'no', `${v} km/h: he only drove past`);
+  const slow = where([s('fuel', 'Circle K', 30)], still(1, 40, false), null); assert.equal(slow.spot?.name, 'Circle K', 'he was slowing down there'); assert.notEqual(slow.sure, 'yes');
+  assert.equal(where([s('fuel', 'Circle K', 30)], still(1, 90, false), null, { heard: heard({ circlek: 3 }) }).spot?.name, 'Circle K', 'several people have seen him there');
 });
 test('where: the chat settles what the map leaves open, and only what stands there', () => {
   const p = still(3, 21, false), t = T(27, 1), v = where(PARK, p, t);
@@ -40,6 +41,14 @@ test('where: the chat settles what the map leaves open, and only what stands the
 test('where: a hotel wins only over a long night', () => {
   const l = [s('hotel', 'Hotell Exempel', 25), s('cafe', 'Kafé', 30)];
   assert.equal(where(l, still(6), T(3, 2)).spot?.kind, 'hotel'); assert.equal(where(l, still(0.5), T(3, 13)).spot?.kind, 'cafe');
+});
+test('where: a sight right at his point says it when nothing is certain', () => {
+  const l = [s('sight', 'Santa Claus Village', 4), s('cafe', 'Kafé 1', 12), s('sight', 'Napapiiri', 36), s('cafe', 'Kafé 2', 17), s('hotel', null, 83), s('cafe', 'Kafé 3', 59), s('cafe', 'Kafé 4', 94)], p = { kmh: 15, still: 0.7 * HOUR, fresh: false }, v = where(l, p, T(28, 13), { heard: heard({ hotel: 1 }) });
+  assert.equal(v.sure, 'open'); assert.equal(v.mark?.name, 'Santa Claus Village', 'the nearest one');
+  assert.equal(where(l, { ...p, kmh: 60 }, T(28, 13)).mark, undefined, 'he drove past it');
+  const past = where(l, { ...p, kmh: 74 }, T(28, 13)); assert.deepEqual([past.sure, past.spot, past.among.length], ['no', null, 0], 'and past everything else there'); assert.ok(past.near.length > 2, 'the map still shows what stands there'); assert.equal(where(l, { ...p, kmh: 30 }, T(28, 13)).sure, 'open', 'he was slowing down'); assert.equal(where(l.slice(2), p, T(28, 13)).sure, 'open'); assert.equal(where(l.slice(2), p, T(28, 13)).mark, undefined, 'he is more likely in the café, which is nearer');
+  assert.equal(where([s('sight', 'Kirkko', 120), ...l.slice(3)], p, T(28, 13)).mark, undefined, 'too far away'); assert.equal(where([s('sight', 'Kirkko', 10), s('fuel', 'Circle K', 12)], still(0.5), null).mark, undefined, 'the place itself is certain');
+  const lit = where(l, p, T(28, 13), { indoors: true }); assert.equal(lit.mark?.name, 'Santa Claus Village'); assert.ok(lit.near.includes(lit.mark!), 'it has a sign on the map also when he sits inside');
 });
 test('where: a lit room rules out what is outside', () => {
   const l = [s('stop', 'Torget', 5), s('cafe', 'Kafé', 60)]; assert.equal(where(l, still(0.3), null, { indoors: true }).spot?.kind, 'cafe');

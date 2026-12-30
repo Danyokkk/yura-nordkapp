@@ -101,7 +101,7 @@ export class Road {
     for (const k of l) { const d = (c.x[k] - x) ** 2 + (c.z[k] - z) ** 2; if (d < best) { best = d; i = k; } }
     if (best > (far + STEP) ** 2) return null;
     let s = i * STEP, d = Math.sqrt(best), sd = Infinity;
-    for (const k of [i - 1, i]) { if (k < 0 || k + 1 >= c.n) continue; const dx = c.x[k + 1] - c.x[k], dz = c.z[k + 1] - c.z[k], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - c.x[k]) * dx + (z - c.z[k]) * dz) / l2)), ex = x - c.x[k] - dx * t, ez = z - c.z[k] - dz * t, q = Math.hypot(ex, ez); if (q < sd) { sd = q; s = (k + t) * STEP; d = q * (ex * dz - ez * dx >= 0 ? 1 : -1); } }
+    for (let k = Math.max(0, i - 1); k <= i && k + 1 < c.n; k++) { const dx = c.x[k + 1] - c.x[k], dz = c.z[k + 1] - c.z[k], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - c.x[k]) * dx + (z - c.z[k]) * dz) / l2)), ex = x - c.x[k] - dx * t, ez = z - c.z[k] - dz * t, q = Math.sqrt(ex * ex + ez * ez); if (q < sd) { sd = q; s = (k + t) * STEP; d = q * (ex * dz - ez * dx >= 0 ? 1 : -1); } }
     if (Math.abs(d) > far || (s <= 0 || s >= (c.n - 1.01) * STEP) && sd > 0.5 && Math.abs(d) < far) { if (Math.abs(d) > far) return null; const e = s <= 0 ? 0 : c.n - 1; if (Math.hypot(x - c.x[e], z - c.z[e]) > Math.abs(d) + 0.01) return null; }
     return { s, d, half: c.half[Math.min(c.n - 1, Math.round(s / STEP))] };
   }

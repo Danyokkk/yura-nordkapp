@@ -31,7 +31,8 @@ export function spanLong(ms: number): string {
 
 export const km = (x: number): string => Math.round(x).toLocaleString('uk-UA');
 
-const KYIV = 'Europe/Kiev';
+/** by its old name: systems from before autumn 2022 do not know «Europe/Kyiv» and refuse the whole format */
+export const KYIV = 'Europe/Kiev';
 const dDate = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', timeZone: KYIV });
 const dLong = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'long', timeZone: KYIV });
 const dWhen = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: KYIV });

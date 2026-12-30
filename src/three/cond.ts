@@ -5,12 +5,14 @@ import { LAST, R, dist } from '../core/route.ts';
 import { kindOf, type Fall } from '../data/weather.ts';
 import type { Act, Room } from '../core/doing.ts';
 import { shown } from '../core/show.ts';
-import { zoneShift } from '../core/format.ts';
+import { KYIV, zoneShift } from '../core/format.ts';
 import { doing, heading, live, numbers, pos, scene, standing, type Doing, type Scene } from '../live.ts';
 
-export type Kind = 'station' | 'burger' | 'hotel' | 'flat' | 'wc';
-/** which room shows where he is: shops, cafés and waiting halls have the one of the station, without its pumps; of a restroom one sees the door */
-export const roomOf = (c: Pick<Cond, 'act' | 'room'>): Kind => (c.act === 'wc' || c.act === 'bath' ? 'wc' : c.room === 'burger' ? 'burger' : c.room === 'hotel' || c.room === 'flat' ? c.room : 'station');
+export type Kind = 'station' | 'burger' | 'hotel' | 'flat' | 'wc' | 'bedroom';
+/** which room shows where he is: shops, cafés and waiting halls have the one of the station, without its pumps; of a restroom one sees the door; where he lives he sleeps in a bedroom */
+export const roomOf = (c: Pick<Cond, 'act' | 'room'>): Kind => (c.act === 'wc' || c.act === 'bath' ? 'wc' : c.act === 'sleeping' && (c.room === 'flat' || c.room === 'hotel') ? 'bedroom' : c.room === 'burger' ? 'burger' : c.room === 'hotel' || c.room === 'flat' ? c.room : 'station');
+/** the room around him; null: he is outdoors */
+export const around = (c: Pick<Cond, 'doing' | 'act' | 'room'>): Kind | null => (c.doing === 'rest' ? roomOf(c) : null);
 export interface Cond {
   t: number; lat: number; lon: number;
   /** when his phone told this place, unix ms; the address of the map tiles, when the server has said it */
@@ -44,6 +46,8 @@ export interface Cond {
   /** spruces and birches along the road, 0..1: the forest ends in Lapland, the last birches before the Barents Sea */
   spruce: number; birch: number;
 }
+/** in Norway roads are narrower and have yellow lines, and the heights of the ground are known better */
+export const inNorway = (c: Pick<Cond, 'land' | 'lat'>): boolean => (c.land ? c.land === 'no' : c.lat > 69.4);
 const fade = (from: number, to: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - from) / (to - from))); return 1 - t * t * (3 - 2 * t); };
 
 /** Bearing of the planned road over the next kilometre or so; his own heading when he moves by car. */
@@ -85,6 +89,6 @@ export function cond(now = Date.now()): Cond {
     oval: live.kp == null && !sim.kp ? null : (66.5 - 2 * kp - geomagLat(lat, lon)) * 111, kp,
     doing: goal ? 'stand' : act, goal, spruce: goal ? 0 : fade(67.4, 69.5, lat), birch: goal ? 0 : fade(69.8, 70.7, lat), speed: fore ? (fore === 'car' ? 85 : 5) : +(sim.v ?? live.speed ?? (act === 'car' ? live.ride.kmh : 0)), still, road: live.place?.road ?? null,
     act: (sim.act as Act) ?? seen.act ?? (act !== 'rest' ? null : room === 'flat' ? 'laptop' : FOOD.has(room) && eats(still) ? 'eating' : null), by: (sim.by as Scene['by']) ?? (sim.do ? (sim.do === 'rest' ? 'stream' : 'phone') : seen.by), over: seen.over, room: act === 'rest' ? room : null, fuel: act === 'rest' && room === 'gas_station', spot: sim.spot ?? (room === 'hotel' || room === 'flat' ? null : seen.spot?.name) ?? null, door: sim.lat || room === 'flat' ? null : seen.spot?.at ?? null, // nobody is shown which house he lives in
-    clock: now + zoneShift(live.land?.tz ?? 'Europe/Kyiv', now), land: sim.land ?? (sim.lat ? '' : live.land?.id ?? ''),
+    clock: now + zoneShift(live.land?.tz ?? KYIV, now), land: sim.land ?? (sim.lat ? '' : live.land?.id ?? ''),
   };
 }

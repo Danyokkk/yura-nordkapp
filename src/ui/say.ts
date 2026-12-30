@@ -1,8 +1,8 @@
 // The live sentence: what is known about Yura right now, in plain Ukrainian, never more than the data shows.
 import { DEAD, START, TOTAL } from '../core/config.ts';
 import { about, around } from '../core/deed.ts';
-import { ago, fmtDateLong, fmtTime, km, span, spanLong } from '../core/format.ts';
-import { finishAt, hasPos, isFresh, live, numbers, scene, standing } from '../live.ts';
+import { ago, fmtDateLong, fmtTime, km, plural, span, spanLong } from '../core/format.ts';
+import { finishAt, gpsPoints, hasPos, hasWay, isFresh, live, numbers, scene, standing } from '../live.ts';
 
 const KIND = { city: 'міста', town: 'міста', village: 'селища' } as const, INSIDE = { city: 'місті', town: 'місті', village: 'селищі' } as const;
 
@@ -42,6 +42,9 @@ function words(now: number): string {
   return `${is.spot ? town(about(is)) : `${about(is)}${where}${tail ? ', ' + tail : ''}`}${is.by !== 'stream' && s > 8 * 60e3 && s < 24 * 36e5 ? `, уже ${span(s)}` : ''}`; // the stream tells what he does now, not for how long
 }
 
+/** the button for his recorded way; how many points it has is known when it is there */
+export const gpxText = (): string => { const n = gpsPoints(); return hasWay() ? `Завантажити GPX, ${km(n)} ${plural(n, 'точка', 'точки', 'точок')}` : 'Завантажити GPX'; };
+
 export function status(now = Date.now()): { conn: string; text: string } {
   const t = live.seen ? ago(now - live.seen) : '';
   if (live.conn === 'wait' && !hasPos()) return { conn: 'wait', text: 'Підключаюсь до його телефона…' };
@@ -50,7 +53,7 @@ export function status(now = Date.now()): { conn: string; text: string } {
   if (live.conn === 'err') return { conn: 'err', text: `Трекер не відповідає, пробую ще${t ? `. Остання точка ${t}` : ''}` };
   if (live.conn === 'wait') return { conn: 'wait', text: `Підключаюсь. Остання точка ${t}` };
   const is = scene(now), seen = is.by !== 'stream' ? '' : is.chat ? 'так кажуть у чаті' : `видно в ефірі о\u00a0${fmtTime(is.at)}`;
-  if (!isFresh(now)) return { conn: 'stale', text: seen ? `${seen[0].toUpperCase()}${seen.slice(1)}, GPS мовчить ${span(now - live.seen)}` : is.by === 'map' ? `GPS мовчить ${span(now - live.seen)}, показано останнє місце` : `Точок немає або GPS вимкнено, остання ${t}` };
+  if (!isFresh(now)) return { conn: 'stale', text: seen ? `${seen[0].toUpperCase()}${seen.slice(1)}, GPS мовчить ${span(now - live.seen)}` : is.by === 'map' ? `Останнє місце, GPS мовчить ${span(now - live.seen)}` : `GPS мовчить, остання точка ${t}` };
   const s = Math.round((now - live.seen) / 1000), still = standing(now);
   return { conn: 'live', text: `Наживо, оновлено ${s < 3 ? 'щойно' : s + ' с тому'}${seen ? ', ' + seen : is.by === 'map' && still < 24 * 36e5 ? `, ${is.room === 'flat' ? 'на місці' : 'стоїть'} ${span(still)}` : ''}` };
 }

@@ -1,4 +1,5 @@
 // A variable-message road board: amber lamps on a black panel. Small text uses its own 5x7 lamp alphabet; the big characters are drawn lamp by lamp too.
+import { lite } from '../core/device.ts';
 const F: Record<string, string> = {};
 const def = (chars: string, rows: string) => { const g = rows.split(' '); [...chars].forEach((c, i) => { F[c] = g.slice(i * 7, i * 7 + 7).join(' '); }); };
 def('АБВГҐДЕЄ', '01110 10001 10001 11111 10001 10001 10001 11111 10000 10000 11110 10001 10001 11110 11110 10001 10001 11110 10001 10001 11110 11111 10000 10000 10000 10000 10000 10000 00001 11111 10000 10000 10000 10000 10000 00111 01001 01001 01001 01001 11111 10001 11111 10000 10000 11110 10000 10000 11111 01110 10001 10000 11100 10000 10001 01110');
@@ -44,6 +45,8 @@ export type Lamp = keyof typeof HUE;
 export interface Cell { text: string; x: number; y: number; big?: boolean; color?: Lamp; align?: 'left' | 'right' | 'center' }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** a lamp and the black of the panel around it */
+const PANEL = '#0B0D10';
 
 export class Led {
   private now: Float32Array;
@@ -74,9 +77,8 @@ export class Led {
     this.dots = [[26, 29, 33], ...Object.values(HUE)].map((c, i) => {
       const s = document.createElement('canvas'), k = s.getContext('2d')!;
       s.width = s.height = pitch;
-      const r = pitch / 2;
+      const r = pitch / 2; k.fillStyle = PANEL; k.fillRect(0, 0, pitch, pitch); k.fillStyle = `rgb(26,29,33)`; k.beginPath(); k.arc(r, r, r * 0.62, 0, 7); k.fill();
       if (i) { const g = k.createRadialGradient(r, r, 0, r, r, r); g.addColorStop(0, `rgba(${c.map((x) => Math.min(255, x + 50))},1)`); g.addColorStop(0.62, `rgb(${c})`); g.addColorStop(1, `rgba(${c},.12)`); k.fillStyle = g; k.fillRect(0, 0, pitch, pitch); }
-      else { k.fillStyle = `rgb(${c})`; k.beginPath(); k.arc(r, r, r * 0.62, 0, 7); k.fill(); }
       return s;
     });
     this.now.fill(-1);
@@ -101,7 +103,7 @@ export class Led {
         else { const g = glyph(ch); g.forEach((row, y) => { for (let i = 0; i < row.length; i++) if (row[i] === '1') put(x + i, c.y + y); }); x += g[0].length + 1; }
       }
     }
-    this.draw(calm.matches || !!this.px);
+    this.draw(calm.matches || lite || !!this.px);
   }
 
   /** Lamps light up and go out over a few frames; nothing is drawn when nothing changes. */
@@ -118,8 +120,7 @@ export class Led {
         this.now[i] = v;
         if (v !== w) more = true;
         const x = (i % this.cols) * p, y = ((i / this.cols) | 0) * p;
-        k.globalAlpha = 1; k.fillStyle = '#0B0D10'; k.fillRect(x, y, p, p);
-        k.drawImage(this.dots[0], x, y);
+        if (v < 1) { k.globalAlpha = 1; k.drawImage(this.dots[0], x, y); }
         if (v > 0) { k.globalAlpha = v; k.drawImage(this.dots[this.hue[i]], x, y); }
       }
       k.globalAlpha = 1;

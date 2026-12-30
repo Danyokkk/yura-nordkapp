@@ -3,7 +3,8 @@ import { Vector3, Vector4, type MeshStandardMaterial } from 'three';
 import { groundMat, type GroundU } from '../land.ts';
 import { SNOW_M } from '../surface.ts';
 import { lying } from '../thaw.ts';
-import { LEVELS, type Cover } from './cover.ts';
+import type { Cover } from './cover.ts';
+import { LEVELS } from './reach.ts';
 
 export interface RealU {
   /** 0: the bare satellite picture, as on the map; 1: today's snow */
@@ -29,7 +30,7 @@ vec3 linr(vec3 c) { return c * c * (c * .3 + .7); }
 void covered(vec2 p, vec2 dx, vec2 dy, out vec3 pic, out vec3 msk, out float wide) {
   float a = 1., b = 1.; vec4 P = vec4(0.), M = vec4(0.); wide = 0.; dx.x = -dx.x; dy.x = -dy.x;
   for (int i = 0; i < ${LEVELS}; i++) {
-    float s = uLev[i].z; vec2 q = vec2(uLev[i].x - p.x, p.y - uLev[i].y) * s, e = abs(q); float k = smoothstep(.5, .42, max(e.x, e.y)); if (k <= 0.) continue;
+    float s = uLev[i].z; vec2 q = vec2(uLev[i].x - p.x, p.y - uLev[i].y) * s, e = abs(q); float k = (1. - smoothstep(.42, .5, max(e.x, e.y))); if (k <= 0.) continue;
     vec3 at = vec3(q + .5, float(i));
     if (a > .01) { vec4 c = textureGrad(uCov, at, dx * s, dy * s), w = textureLod(uCov, at, 4.5); P += c * a * k; wide += lumi(linr(w.rgb / max(w.a, .02))) * c.a * a * k; a *= 1. - k * c.a; }
     if (b > .01) { vec4 c = textureGrad(uCov, at + vec3(0., 0., ${LEVELS}.), dx * s, dy * s); M += c * b * k; b *= 1. - k * c.a; }
@@ -40,7 +41,7 @@ void covered(vec2 p, vec2 dx, vec2 dy, out vec3 pic, out vec3 msk, out float wid
 float lamps(vec2 p) {
   float a = 1., sum = 0., res = float(textureSize(uCov, 0).x);
   for (int i = 1; i < ${LEVELS}; i++) {
-    float s = uLev[i].z, px = s * res; vec2 q = vec2(uLev[i].x - p.x, p.y - uLev[i].y) * s, e = abs(q); float k = smoothstep(.5, .4, max(e.x, e.y)); if (k <= 0.) continue;
+    float s = uLev[i].z, px = s * res; vec2 q = vec2(uLev[i].x - p.x, p.y - uLev[i].y) * s, e = abs(q); float k = (1. - smoothstep(.4, .5, max(e.x, e.y))); if (k <= 0.) continue;
     vec3 at = vec3(q + .5, float(i) + ${LEVELS}.); float street = textureLod(uCov, at, max(0., log2(9. * px))).b, town = textureLod(uCov, at, max(0., log2(110. * px))).b;
     sum += a * k * smoothstep(.10, .30, town) * smoothstep(.02, .75, street); a *= 1. - k; if (a < .02) break;
   }
@@ -60,7 +61,7 @@ const LAND = /* glsl */ `
     if (uHome.w > 0.) { float d = max(0., length(p - uHome.xy) - uHome.z * .55) / 13.; gLamp += vec3(.92, .96, 1.) * uHome.w * exp(-d * d); }
   }
   if (gLand > 0.) {
-    float eye = length(vViewPosition), near = smoothstep(110., 14., eye), wide; vec3 pic, msk; covered(p, dx, dy, pic, msk, wide);
+    float eye = length(vViewPosition), near = (1. - smoothstep(14., 110., eye)), wide; vec3 pic, msk; covered(p, dx, dy, pic, msk, wide);
     float L = lumi(pic), rel = L / (wide + .008), n1 = texture2D(uN, p * .021).r, n2 = texture2D(uN, p * .17 + .3).g, n3 = texture2D(uN, p * .0043 + .7).b, few = smoothstep(.0, .14, uDepth);
     vec4 s1 = texture2D(uSnowT, p / ${SNOW_M.toFixed(6)}), s2 = texture2D(uSnowT, p.yx / ${(320 / 29).toFixed(6)}), s3 = texture2D(uSnowT, p / 57.);
     float seen = smoothstep(.0, .5, uSnow);
@@ -72,7 +73,7 @@ const LAND = /* glsl */ `
     if (uDepth < .5 && near > .01) { vec3 gr = texture2D(uGrass, p * .4).rgb; soil = mix(soil, gr * 1.7 / (1. + 1.4 * gr) * (.5 + .6 * n1) * clamp(.6 + .4 * rel, .6, 1.3), near * .85); }
     vec3 col = mix(soil, sn, cover); float rough = mix(.95, .84, cover), white = cover, ao = 1.;
     // forest: crowns with snow on them; close to him the trees themselves stand there
-    float wood = smoothstep(.25, .75, msk.g), bush = smoothstep(.050, .018, L) * (1. - wood) * smoothstep(1.02, .72, rel), crown = max(wood * smoothstep(1.55, .82, rel), bush * .85);
+    float wood = smoothstep(.25, .75, msk.g), bush = (1. - smoothstep(.018, .050, L)) * (1. - wood) * (1. - smoothstep(.72, 1.02, rel)), crown = max(wood * (1. - smoothstep(.82, 1.55, rel)), bush * .85);
     vec3 cr = mix(vec3(.012, .024, .019) * (.55 + .9 * n2), vec3(.30, .38, .47), uLoad * (.14 + .34 * smoothstep(.75, 1.5, rel)));
     float far = smoothstep(uTrees * .55, uTrees, eye);
     col = mix(col, cr, crown * mix(.30, .94, far)); white *= 1. - crown * mix(.3, 1., far);

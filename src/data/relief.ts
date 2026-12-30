@@ -1,7 +1,9 @@
 // The real height of the ground, from the open height tiles the map uses for its hills (Mapterhorn). One point covers one or two metres here.
 import type { Frame } from '../core/frame.ts';
+import { bitmap } from './asked.ts';
+import { DEM } from './tiles.ts';
 
-export const DEM = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp', DEM_PX = 512;
+export const DEM_PX = 512;
 
 let cv: HTMLCanvasElement | OffscreenCanvas | null = null, honest: boolean | null = null;
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -26,13 +28,6 @@ export async function points(img: ImageBitmap): Promise<Uint8ClampedArray> {
   }
   if (!cv || cv.width < w || cv.height < h) cv = board(w, h).canvas;
   const c = cv.getContext('2d', { willReadFrequently: true }) as Ctx; c.clearRect(0, 0, w, h); c.drawImage(img, 0, 0); return c.getImageData(0, 0, w, h).data;
-}
-/** A picture from the net, decoded beside the page. Three tries: on the road the line breaks. */
-export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBitmap | null> {
-  for (let n = 1; ; n++) try {
-    const r = await fetch(url, { signal: signal ?? AbortSignal.timeout(15e3) }); if (r.status === 404 || r.status === 204) return null; if (!r.ok) throw Error('' + r.status);
-    return await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  } catch (e) { if (n > 2 || signal?.aborted) throw e; await new Promise((f) => setTimeout(f, n * 900)); }
 }
 
 const id = (z: number, x: number, y: number): number => (z * 1048576 + x) * 1048576 + y;

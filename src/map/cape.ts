@@ -1,11 +1,10 @@
 // The end of the way: the steel globe on the cliff of Nordkapp. It stands at its real place and, like Yura, is drawn larger than it is, so one sees the finish from everywhere.
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import type { TownLight } from './town.ts';
-import { DONE, patience } from './programs.ts';
+import { DONE, YOUNG, patience } from './programs.ts';
+import { win } from '../ui/dom.ts';
 
-/** The size of the window. Asking the page for it in every picture makes it lay itself out each time. */
-export const win = { w: innerWidth, h: innerHeight }; addEventListener('resize', () => { win.w = innerWidth; win.h = innerHeight; });
-/** The size of the map in points as the map wrote it on its canvas, for the same reason. Pixels of the canvas would not do: on very large screens there are fewer than the pixel ratio says. */
+/** The size of the map in points as the map wrote it on its canvas: asking the page for it in every picture makes it lay itself out each time. Pixels of the canvas would not do: on very large screens there are fewer than the pixel ratio says. */
 export const sizeOf = (m: MlMap): { W: number; H: number } => { const s = m.getCanvas().style; return { W: parseFloat(s.width) || innerWidth, H: parseFloat(s.height) || innerHeight }; };
 /** metres from the snow to the top */
 const TOP = 6;
@@ -36,7 +35,7 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); r
 void main() {
   vec3 n = normalize(v_n), snow = vec3(.80, .85, .92), c; float r = length(v_p.xz), a = atan(v_p.z, v_p.x), t = vn(vec2(a * 7., v_p.y * 9.) + v_p.xz);
   if (v_m < .5) c = mix(vec3(.13, .135, .145), snow, smoothstep(.35, .95, n.y + (t - .5) * .5) * .62); // steel with frost on its upper side
-  else { vec2 q = vec2(a * r / .27, v_p.y / .105); q.x += .5 * mod(floor(q.y), 2.); vec2 e = abs(fract(q) - .5); float fine = smoothstep(.75, .25, fwidth(v_p.y / .105)), joint = smoothstep(.38, .47, max(e.x, e.y)) * fine; c = vec3(.150, .146, .144) * (1. + (h(floor(q)) - .5) * .7 * fine) * (1. - .5 * joint); c = mix(c, snow * .86, max(smoothstep(.55, .9, n.y), smoothstep(.70, .84, t) * .32)); } // grey stone, snow on the steps
+  else { vec2 q = vec2(a * r / .27, v_p.y / .105); q.x += .5 * mod(floor(q.y), 2.); vec2 e = abs(fract(q) - .5); float fine = (1. - smoothstep(.25, .75, fwidth(v_p.y / .105))), joint = smoothstep(.38, .47, max(e.x, e.y)) * fine; c = vec3(.150, .146, .144) * (1. + (h(floor(q)) - .5) * .7 * fine) * (1. - .5 * joint); c = mix(c, snow * .86, max(smoothstep(.55, .9, n.y), smoothstep(.70, .84, t) * .32)); } // grey stone, snow on the steps
   vec3 s = c * (u_sky * (.62 + .38 * n.y) + u_key * max(0., dot(n, u_dir)));
   // four floodlights in the snow around it
   vec3 l = normalize(vec3(v_p.x * 1.1, 0., v_p.z * 1.1) + vec3(n.x, 0., n.z) * .5 - vec3(0., v_p.y * .55, 0.)); float up = mix(1.25, .62, clamp(v_p.y / 6., 0., 1.));
@@ -53,7 +52,7 @@ void main() {
 const GLOW_F = `#version 300 es
 precision highp float;
 in vec2 v_q; out vec4 o; uniform float u_dark, u_flat;
-void main() { float r = dot(v_q, v_q), e = smoothstep(1., .55, r); if (u_flat > 0.) o = vec4(vec3(1., .80, .52) * exp(-r * 3.6) * .62 * u_dark, (1. - u_dark) * .40 * exp(-r * 9.)) * e; else o = vec4(vec3(1., .84, .60) * exp(-r * 4.2) * .17 * u_dark * e, 0.); }`;
+void main() { float r = dot(v_q, v_q), e = (1. - smoothstep(.55, 1., r)); if (u_flat > 0.) o = vec4(vec3(1., .80, .52) * exp(-r * 3.6) * .62 * u_dark, (1. - u_dark) * .40 * exp(-r * 9.)) * e; else o = vec4(vec3(1., .84, .60) * exp(-r * 4.2) * .17 * u_dark * e, 0.); }`;
 
 /** Eight numbers for every corner: a point of the middle line, the direction away from it, half the thickness of the bar (0: the point itself), 0 steel or 1 stone. */
 function build(small: boolean): { at: Float32Array; ix: Uint16Array } {
@@ -107,7 +106,7 @@ export class CapeLayer implements CustomLayerInterface {
     const { W, H } = sizeOf(m), zoom = m.getZoom(), high = tall(zoom), p = this.spot();
     if (!p || p.x < -high || p.x > W + high || p.y < -30 || p.y > H + high * 1.2) return;
     if (!this.ok) {
-      if (gl.getExtension('KHR_parallel_shader_compile') && this.progs.some((x) => !gl.getProgramParameter(x!, DONE)) && performance.now() - this.since < patience()) { m.triggerRepaint(); return; }
+      if (gl.getExtension('KHR_parallel_shader_compile') && (performance.now() - this.since < YOUNG || this.progs.some((x) => !gl.getProgramParameter(x!, DONE))) && performance.now() - this.since < patience()) { m.triggerRepaint(); return; }
       const bad = this.progs.find((x) => !gl.getProgramParameter(x!, gl.LINK_STATUS)); if (bad) { if (!gl.isContextLost()) console.error('cape', gl.getProgramInfoLog(bad)); this.progs = []; return; } this.ok = true;
     }
     this.born ||= performance.now(); const t = Math.min(1, (performance.now() - this.born) / 700), k = (high / TOP) * (1 - (1 - t) ** 3); if (t < 1) m.triggerRepaint();

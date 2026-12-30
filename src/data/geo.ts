@@ -13,7 +13,14 @@ export async function loadLands(): Promise<Shapes> {
   shapes ??= await fetch(`/data/lands.json?v=${__BUILD__}`).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   return shapes!;
 }
+/** the box around a border: most countries are ruled out by it at once, without a walk along their thousands of points */
+const boxes = new WeakMap<Ring, [number, number, number, number]>();
+function boxOf(r: Ring): [number, number, number, number] {
+  let b = boxes.get(r); if (b) return b; b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of r) { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } boxes.set(r, b); return b;
+}
 const inside = (x: number, y: number, r: Ring): boolean => {
+  const b = boxOf(r); if (x < b[0] || y < b[1] || x > b[2] || y > b[3]) return false;
   let c = false;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c;
@@ -38,7 +45,7 @@ let last: { lat: number; lon: number; place: Place | null } | null = null, tiles
 export function knownPlace(lat: number, lon: number, place: Place | null, tiles: string | null): void { tilesUrl ??= tiles; if (place) last = { lat, lon, place }; }
 
 /** Address of the vector tiles; asked for only when the server has not said it. */
-export const tilesAddress = async (): Promise<string> => (tilesUrl ??= (await (await fetch(TILES)).json()).tiles[0] as string);
+export const tilesAddress = async (): Promise<string> => (tilesUrl ??= (await (await fetch(TILES, { signal: AbortSignal.timeout(12e3) })).json()).tiles[0] as string);
 
 /** Nearest known town and the road he is on, read from the same vector tiles the map uses. */
 export async function placeNear(lat: number, lon: number): Promise<Place | null> {

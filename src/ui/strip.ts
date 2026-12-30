@@ -4,7 +4,7 @@ import { nearest } from '../core/roads.ts';
 import { trackAt, trackCum, type At, type TrackPt } from '../core/track.ts';
 import { PLAY_MS } from '../core/config.ts';
 import { fmtDateLong, fmtTime, km } from '../core/format.ts';
-import { live, numbers, setFollow, trip } from '../live.ts';
+import { hasWay, live, numbers, setFollow, trip } from '../live.ts';
 import { $, calm, h, onEscape, put } from './dom.ts';
 import { icon } from './icons.ts';
 
@@ -29,7 +29,8 @@ export function stopShares(): number[] {
   return shares;
 }
 
-export interface ReplayHooks { start(trk: TrackPt[], cum: number[]): void; frame(at: At, f: number, playing: boolean): void; stop(): void }
+/** frame: with = the map goes along with him; it tells whether the map is still on its way to him */
+export interface ReplayHooks { start(trk: TrackPt[], cum: number[]): void; frame(at: At, f: number, along: boolean): boolean; stop(): void }
 let hooks: ReplayHooks | null = null;
 const rep = { on: false, playing: false, f: 0, trk: [] as TrackPt[], cum: [] as number[], raf: 0, was: 0, follow: true };
 export const replaying = (): boolean => rep.on;
@@ -37,10 +38,10 @@ export const replaying = (): boolean => rep.on;
 const box = $('strip');
 const road = h('<div class="strip-road" aria-hidden="true"></div>');
 const play = h<HTMLButtonElement>(`<button class="strip-btn" type="button"></button>`);
-const inner = h(`<div class="strip-in" tabindex="0" role="slider" aria-label="Повтор подорожі" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="lane"><i class="n"></i><i class="d"></i><i class="g"></i></div><div class="me"></div></div>`);
-const read = h('<div class="read" hidden><b></b><span></span></div>');
+const inner = h(`<div class="strip-in" tabindex="0" role="slider" aria-label="Повтор подорожі" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="lane"><i class="n"></i><i class="d"></i><i class="g"></i></div><div class="ride"><div class="me"></div></div></div>`);
+const words = h('<div class="ride"><div class="read" hidden><b></b><span></span></div></div>'), read = words.querySelector<HTMLElement>('.read')!;
 const shut = h<HTMLButtonElement>(`<button class="strip-btn strip-x" type="button" aria-label="Закрити повтор" hidden>${icon('close', 20)}</button>`);
-const me = inner.querySelector<HTMLElement>('.me')!, [ln, ld, lg] = ['.n', '.d', '.g'].map((s) => inner.querySelector<HTMLElement>(s)!);
+const me = inner.querySelector<HTMLElement>('.me')!, seat = me.parentElement!, [ln, ld, lg] = ['.n', '.d', '.g'].map((s) => inner.querySelector<HTMLElement>(s)!);
 const pins: HTMLElement[] = [];
 /** The steel globe that stands at the end of the road, on the cliff of Nordkapp. */
 const GLOBE = '<div class="cape" aria-hidden="true"><svg viewBox="0 0 44 58" fill="none" stroke="currentColor" stroke-width="2"><circle cx="22" cy="21" r="18"/><ellipse cx="22" cy="21" rx="7" ry="18"/><ellipse cx="22" cy="21" rx="14" ry="18"/><path d="M4 21h36M7 11.500h30M7 30.500h30"/><path d="M15 38l-4 19h22l-4-19" fill="currentColor"/></svg></div>';
@@ -55,24 +56,29 @@ export function initStrip(hk: ReplayHooks): void {
     if (i === LAST) el.dataset.edge = 'r';
     pins.push(el); inner.append(el);
   });
-  inner.append(read);
+  inner.append(words);
   box.append(road, h(GLOBE), inner, play, shut);
   play.addEventListener('click', () => { if (!rep.on) startReplay(); else setPlaying(!rep.playing); });
   shut.addEventListener('click', stopReplay);
-  const toF = (e: PointerEvent) => { const b = inner.getBoundingClientRect(), n = numbers(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width / ((n.share || 100) / 100))); };
-  let drag = false;
+  // he can be taken anywhere: his face, a little beside it, the words over it. A press on the road beside him brings him there first
+  const to = (x: number): number => Math.max(0, Math.min(1, (x - hand!.off - hand!.left) / hand!.long));
+  const pull = (x: number): void => { if (!rep.on) startReplay(false, to(x)); lead(to(x)); }; // in the first moments his way is still loading, then he comes along a little later
   inner.addEventListener('pointerdown', (e) => {
-    if (!live.trk.length) return;
-    drag = true; inner.setPointerCapture(e.pointerId);
-    if (!rep.on) startReplay(false);
-    setPlaying(false); seek(toF(e));
+    if (hand || e.button) return;
+    const b = inner.getBoundingClientRect(), f = me.getBoundingClientRect(), on = !!(e.target as Element).closest('.me, .read');
+    hand = { id: e.pointerId, left: b.left, long: b.width * ((numbers().share || 100) / 100), off: on ? e.clientX - f.left - f.width / 2 : 0 };
+    try { inner.setPointerCapture(e.pointerId); } catch { hand = null; return; } // the finger is gone already
+    inner.focus({ preventScroll: true }); box.dataset.hand = '';
+    pull(e.clientX);
   });
-  inner.addEventListener('pointermove', (e) => { if (drag) seek(toF(e)); });
-  const end = () => { drag = false; };
-  inner.addEventListener('pointerup', end); inner.addEventListener('pointercancel', end);
+  inner.addEventListener('pointermove', (e) => { if (e.pointerId === hand?.id) pull(e.clientX); });
+  const end = (e: PointerEvent): void => { if (e.pointerId !== hand?.id) return; hand = null; delete box.dataset.hand; };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) inner.addEventListener(t, end);
+  // the browser itself must not select the names or carry something away, else it takes the drag for its own
+  for (const t of ['mousedown', 'dragstart', 'selectstart', 'contextmenu']) inner.addEventListener(t, (e) => { if (t !== 'contextmenu' || hand) e.preventDefault(); });
   inner.addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowRight' ? 0.01 : e.key === 'ArrowLeft' ? -0.01 : 0;
-    if (d) { e.preventDefault(); if (!rep.on) startReplay(false); setPlaying(false); seek(Math.max(0, Math.min(1, rep.f + d))); }
+    if (d) { e.preventDefault(); if (!rep.on) startReplay(false, 1); lead(Math.max(0, Math.min(1, goal + d))); }
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); play.click(); }
   });
   onEscape(4, () => rep.on && (stopReplay(), true));
@@ -84,8 +90,12 @@ const label = () => {
   play.setAttribute('aria-label', rep.on ? (rep.playing ? 'Пауза' : 'Далі') : 'Відтворити запис подорожі'); play.title = play.getAttribute('aria-label')!;
 };
 
+/** His face to its place on the road, 0 to 1. It is only shifted, as is everything else here that moves with it: so the browser need not lay out the page again for every picture. */
+function sit(x: number): void { seat.style.transform = `translateX(${(x * 100).toFixed(3)}%)`; room(x); }
+/** the yellow part of the road, 0 to 1 */
+const drawn = (x: number): void => { lg.style.transform = `scaleX(${x.toFixed(5)})`; };
 /** In the preview of the road ahead his face goes on from where he is to the end; f: share of that way, null when it is over */
-export function goOn(f: number | null): void { fore = f; const at = numbers().share / 100, x = at + (1 - at) * (f ?? 0); me.style.left = x * 100 + '%'; room(x); }
+export function goOn(f: number | null): void { fore = f; const at = numbers().share / 100; sit(at + (1 - at) * (f ?? 0)); }
 let fore: number | null = null;
 /** where the names stand, pixels along the road; up: this one has no room on the lower floor */
 let names: { el: HTMLElement; c: number; l: number; r: number; up: boolean }[] = [], wide = 0;
@@ -107,14 +117,26 @@ export function updateStrip(): void {
     if (!up) edge = l + w;
   }
   ld.style.width = at * 100 + '%'; ln.style.left = at * 100 + '%'; ln.style.width = Math.max(0, nx - at) * 100 + '%';
-  lg.style.width = rep.on ? rep.f * at * 100 + '%' : '0';
-  const x = rep.on ? rep.f * at : at + (1 - at) * (fore ?? 0); me.style.left = x * 100 + '%'; room(x);
-  play.disabled = live.trk.length < 2;
+  drawn(rep.on ? rep.f * at : 0); sit(rep.on ? rep.f * at : at + (1 - at) * (fore ?? 0));
+  play.disabled = !hasWay(); box.toggleAttribute('data-known', n.ready);
   inner.setAttribute('aria-valuenow', '' + Math.round(n.share));
   inner.setAttribute('aria-valuetext', `Пройдено ${km(n.done)} км, ${Math.round(n.share)} %. Чекпоінтів ${n.cp ? n.cp.num - 1 : CP_COUNT} з ${CP_COUNT}`);
 }
 
+/** the finger or the mouse that holds him: the left end and the length of the way he has done, and how far from his middle he was taken */
+let hand: { id: number; left: number; long: number; off: number } | null = null, goal = 0, leading = false, last = 0;
+/** He is pulled to a place on his way, the map goes with him and comes to rest a moment after he is let go. */
+function lead(f: number): void {
+  if (!rep.on) return; goal = f; last = performance.now(); if (leading) return; setPlaying(false); leading = true; let under = true;
+  const step = (t: number): void => {
+    if (!leading) return; if (under || goal !== rep.f) under = seek(goal, true);
+    if (hand || (under && t - last < 2500)) { rep.raf = requestAnimationFrame(step); return; }
+    leading = false; inner.setAttribute('aria-valuenow', '' + Math.round(rep.f * numbers().share)); inner.setAttribute('aria-valuetext', [...read.children].map((e) => e.textContent).join(', '));
+  };
+  rep.raf = requestAnimationFrame(step);
+}
 function setPlaying(v: boolean): void {
+  leading = false;
   if (rep.playing === v) return;
   rep.playing = v; rep.was = performance.now(); label();
   cancelAnimationFrame(rep.raf);
@@ -126,29 +148,29 @@ function tick(t: number): void {
   seek(rep.f);
   if (rep.f >= 1) setPlaying(false); else rep.raf = requestAnimationFrame(tick);
 }
-export function startReplay(run = true): void {
-  if (live.trk.length < 2) return;
-  rep.on = true; rep.trk = trip().slice(); rep.cum = trackCum(rep.trk); rep.f = 0; rep.follow = live.st.follow;
+/** from: the place on his way where it begins, 0 to 1 */
+export function startReplay(run = true, from = 0): void {
+  if (!hasWay()) return;
+  rep.on = true; rep.trk = trip().slice(); rep.cum = trackCum(rep.trk); rep.f = goal = from; rep.follow = live.st.follow;
   setFollow(false);
   box.dataset.replay = ''; me.dataset.replay = ''; shut.hidden = false; read.hidden = false;
   hooks!.start(rep.trk, rep.cum);
-  seek(0);
+  seek(from);
   if (run) setPlaying(!calm.matches);
   label();
 }
 export function stopReplay(): void {
   if (!rep.on) return;
-  setPlaying(false); rep.on = false;
+  setPlaying(false); cancelAnimationFrame(rep.raf); rep.on = false; hand = null; delete box.dataset.hand; // whoever still holds him has let go now
   delete box.dataset.replay; delete me.dataset.replay; shut.hidden = true; read.hidden = true;
   hooks!.stop(); if (rep.follow) setFollow(true);
   label(); updateStrip();
 }
-function seek(f: number): void {
+function seek(f: number, along = rep.playing): boolean {
   rep.f = f;
   const a = trackAt(rep.trk, rep.cum, f), share = numbers().share / 100;
-  lg.style.width = f * share * 100 + '%'; me.style.left = f * share * 100 + '%'; room(f * share);
-  read.style.left = `clamp(90px, ${f * share * 100}%, calc(100% - 90px))`;
+  drawn(f * share); sit(f * share); words.style.transform = `translateX(clamp(90px, ${(f * share * 100).toFixed(3)}%, calc(100% - 90px)))`;
   const when = a.t == null ? 'без запису GPS' : `${fmtDateLong(a.t * 1e3)}, ${fmtTime(a.t * 1e3)}`;
   put(read.firstElementChild!, `${km(f * rep.cum[rep.cum.length - 1])} км`); put(read.lastElementChild!, when);
-  hooks!.frame(a, f, rep.playing);
+  return hooks!.frame(a, f, along);
 }

@@ -1,8 +1,9 @@
 // One WebGL context for all my 3D: the small figure on the map and the big scene take turns with it.
-import { BufferAttribute, CustomToneMapping, PCFShadowMap, SRGBColorSpace, ShaderChunk, WebGLRenderer, type Object3D, type Mesh, type Material } from 'three';
+import { BufferAttribute, CustomToneMapping, LinearFilter, LinearMipmapLinearFilter, PCFShadowMap, SRGBColorSpace, ShaderChunk, Texture, WebGLRenderer, type Object3D, type Mesh, type Material } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { lite } from '../core/device.ts';
+import { lite, untouched } from '../core/device.ts';
+import { nameOf, taken, urlOf, type Model } from './files.ts';
 
 /** phones and weak machines get the light models and fewer trees and flakes */
 export { lite };
@@ -35,6 +36,13 @@ let r: WebGLRenderer | null = null;
 const back: (() => void)[] = [];
 /** A phone may take the graphics memory away while the page sleeps. What was baked on the graphics card is made again here. */
 export const onBack = (f: () => void): (() => void) => { back.push(f); return () => { const i = back.indexOf(f); if (i >= 0) back.splice(i, 1); }; };
+/** grows each time the graphics card has forgotten everything */
+export let life = 0;
+let away = false; const waits: (() => void)[] = [];
+/** Resolves when the graphics are there. A phone that keeps them for itself is not waited for without end. */
+export const alive = (s = 12): Promise<void> => (away ? new Promise((ok, no) => {
+  waits.push(ok); const t = setInterval(() => { if (away && (document.hidden || --s > 0)) return; clearInterval(t); if (away) no(Error('the graphics did not come back')); }, 1000); // a page nobody looks at may wait longer
+}) : Promise.resolve());
 export function gl(): WebGLRenderer {
   if (r) return r;
   filmCurve(); shadowEdge(); lowBeam();
@@ -47,23 +55,38 @@ export function gl(): WebGLRenderer {
   r.debug.checkShaderErrors = import.meta.env.DEV; // each check is a question to the card that stops the page
   r.capabilities.getMaxAnisotropy(); // the same: asked now, while the card has nothing to do, and remembered
   const cv = r.domElement;
-  cv.addEventListener('webglcontextlost', () => { cv.style.visibility = 'hidden'; });
-  cv.addEventListener('webglcontextrestored', () => setTimeout(() => { for (const f of back) f(); cv.style.visibility = ''; }));
+  cv.addEventListener('webglcontextlost', () => { life++; away = true; cv.style.visibility = 'hidden'; });
+  cv.addEventListener('webglcontextrestored', () => setTimeout(() => {
+    if (r!.getContext().isContextLost()) return; // gone again already
+    away = false; for (const f of [...back]) try { f(); } catch (e) { console.warn(e); } cv.style.visibility = ''; for (const f of waits.splice(0)) f();
+  }));
   return r;
 }
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), cache = new Map<string, Promise<GLTF>>();
 /** On the road the line breaks: three tries before giving up. */
-async function load(url: string): Promise<GLTF> {
+async function load(name: string): Promise<GLTF> {
+  const b = await taken(name); await untouched(); if (b) try { return await loader.parseAsync(b, ''); } catch { /* broken on the way: once more from the start */ }
+  const url = urlOf(name);
   for (let n = 1; ; n++) try { return await loader.loadAsync(url); } catch (e) { if (n > 2) throw e; await new Promise((r) => setTimeout(r, n * 1200)); }
 }
 export function model(name: string): Promise<GLTF> {
   let p = cache.get(name);
-  if (!p) { p = load(`/models/${name}.glb?v=${__BUILD__}`); p.catch(() => cache.delete(name)); cache.set(name, p); }
+  if (!p) { p = load(name); p.catch(() => cache.delete(name)); cache.set(name, p); }
   return p;
 }
+/** a picture of light, decoded beside the main thread: AVIF keeps the dark walls clean, WebP is for old browsers. Several tries, the line on the road breaks. */
+export async function pic(name: string, mips = true): Promise<Texture> {
+  const i = new Image(); i.decoding = 'async';
+  for (let n = 0; ; n++) try { i.src = `/img/station/${name}.${n ? 'webp' : 'avif'}?v=${__BUILD__}${n > 1 ? '&n=' + n : ''}`; await i.decode(); break; } catch (e) { if (n > 2) throw e; if (n) await new Promise((r) => setTimeout(r, n * 1200)); }
+  const t = new Texture(i); t.flipY = false; t.anisotropy = lite ? 4 : 8; t.magFilter = LinearFilter; t.minFilter = mips ? LinearMipmapLinearFilter : LinearFilter; t.generateMipmaps = mips; t.needsUpdate = true; return t;
+}
+/** how such a picture is read: it holds light up to m times as bright as white */
+/** `dim`: a room at night is stored as a logarithm, so that dark walls get as many steps as bright ones and no stains */
+export const DEC = 'vec3 dec(sampler2D t, vec2 u, float m) { return m * pow(texture2D(t, u).rgb, vec3(2.2)); } vec3 dim(sampler2D t, vec2 u) { return (exp2(texture2D(t, u).rgb * 9.6457) - 1.) / 200.; }';
+
 /** The light version on phones. */
-export const best = (name: 'yura' | 'car'): Promise<GLTF> => model(lite ? name + '-lite' : name);
+export const best = (name: Model): Promise<GLTF> => model(nameOf(name));
 
 export const meshes = (o: Object3D, f: (m: Mesh, mat: Material) => void): void => o.traverse((x) => { const m = x as Mesh; if (m.isMesh) f(m, m.material as Material); });
 

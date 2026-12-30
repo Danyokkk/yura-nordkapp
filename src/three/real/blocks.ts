@@ -34,8 +34,10 @@ export class Blocks {
   private sown: Promise<Grove> | null = null;
   private sow(): Promise<Grove> { return (this.sown ??= grove(this.land.breeze)); }
   /** Full models close to him, pictures of trees beyond. Both are made once. */
-  private async grow(): Promise<boolean> {
-    if (this.farMat) return true; const f = this.land.prop('spruce_far'); if (!f) return false; const g = await this.sow(); if (this.gone) return false; if (this.farMat) return true;
+  private wooded: Promise<boolean> | null = null;
+  grow(): Promise<boolean> { return (this.wooded ??= this.woods().catch((e) => { console.warn(e); this.wooded = null; return false; })); }
+  private async woods(): Promise<boolean> {
+    const [g] = await Promise.all([this.sow(), this.land.ready()]), f = this.land.prop('spruce_far'); if (this.gone || !f) return false;
     const near = (i: number, geo: BufferGeometry, mat: Material) => { const im = (this.near[i] = new InstancedMesh(geo, mat, MOST)); im.count = 0; im.frustumCulled = false; im.castShadow = !lite; im.receiveShadow = true; this.root.add(im); };
     SPRUCES.forEach((k, i) => { const m = this.land.prop(k); if (m) near(i, m.geometry, m.material as Material); }); GROWN.forEach((k, i) => near(i + 2, g.near[k], g.mat)); this.grown = g; this.leafMat = g.far(this.cut);
     const src = f.material as MeshStandardMaterial, mat = src.clone(); mat.onBeforeCompile = (s, r) => {
@@ -61,7 +63,7 @@ export class Blocks {
       if (!p.cover.what(x, z, m, 14) || m[0] > 50 || m[2] > 60) continue;
       const wood = m[1] / 255; let k = wood > 0.5 ? 0.62 : m[1] > 25 ? 0.035 : 0;
       if (p.cover.colour(x, z, c)) { const l = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255, dark = 1 - smooth(0.20, 0.40, l), green = c[1] >= c[2] && c[1] >= c[0] * 0.92; k = wood > 0.5 ? 0.16 + 0.8 * dark : dark > 0.6 && green ? 0.5 * dark : m[1] > 25 ? 0.05 : 0; }
-      if (luck > k * this.mix.any) continue; const e = p.beside(x, z); if (e < 6.2) continue;
+      if (luck > k * this.mix.any) continue; const e = p.beside(x, z); if (e < 6.2 || (e < 11 && p.glade(x, z))) continue;
       // each kind has places it likes; birches come first where the forest was cut: along roads and shores
       const s = this.mix.spruce * (0.4 + 1.2 * vnoise(x / 70, z / 70, 4096, 4096, 21)) * (e < 16 ? 0.6 : 1), f = s + this.mix.pine * (0.3 + 1.4 * vnoise(x / 90, z / 90, 4096, 4096, 23)) * (e < 16 ? 0.7 : 1), low = t * 7.3 % 1 < this.mix.low;
       const sort = kind < s ? (kind < s * 0.55 ? 0 : 1) : kind < f ? 4 : low ? 3 : 2, tall = sort > 1 && sort < 4 ? 0.62 + 0.5 * a : (0.62 + 0.95 * a ** 1.4) * (wood > 0.5 ? 1 : 0.8), here = p.tall / 13;

@@ -24,6 +24,10 @@ test('osm: what counts as a place', () => {
   for (const v of ['hospital', 'clinic', 'police', 'pharmacy']) assert.equal(k({ amenity: v, name: 'X' }), '-', v + ' is nobody\'s business');
   assert.match(query(65.60302, 22.13663), /around:350,65\.60302,22\.13663/); assert.doesNotMatch(query(1, 2), /hospital|clinic|police/);
 });
+test('osm: a stop that is called after a house goes without a name, the address is somebody\'s home', () => {
+  const l = spotsOf([node(44, 0, { highway: 'bus_stop', name: 'Kylätie 1250' }), node(-90, 0, { highway: 'bus_stop', name: 'Kylätie 1261 B' }), node(300, 0, { highway: 'bus_stop', name: 'Torget' })], LAT, LON);
+  assert.deepEqual(l.map((s) => [s.kind, s.name, s.m]), [['stop', null, 44], ['stop', 'Torget', 300]]);
+});
 test('osm: a pair of platforms is one stop', () => { assert.equal(spotsOf([node(10, 0, { highway: 'bus_stop', name: 'Torget' }), node(40, 0, { highway: 'bus_stop', name: 'Torget' })], LAT, LON).length, 1); });
 
 const NOW = 1_800_000_000_000, raw = (m: Partial<Raw> = {}): Raw => ({ lat: LAT, lon: LON, at: NOW - 5e3, kmh: 0, heading: null, alt: null, car: false, ...m });

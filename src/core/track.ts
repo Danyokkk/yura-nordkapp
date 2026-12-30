@@ -49,11 +49,11 @@ export function journey(trk: TrackPt[]): { trk: TrackPt[]; at: number | null } {
 }
 
 type AnyPt = ArrayLike<number | null>;
-/** Km from the start of the line for every vertex. */
+/** Km from the start of the line for every vertex. A thinned road knows itself how long the way to a point was, see pack.ts. */
 export function trackCum(trk: ArrayLike<AnyPt>): number[] {
   const c = [0];
   for (let i = 1; i < trk.length; i++) {
-    c.push(c[i - 1] + dist(trk[i - 1][0]!, trk[i - 1][1]!, trk[i][0]!, trk[i][1]!));
+    c.push(c[i - 1] + (trk[i][4] ?? dist(trk[i - 1][0]!, trk[i - 1][1]!, trk[i][0]!, trk[i][1]!)));
   }
   return c;
 }

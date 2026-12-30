@@ -17,6 +17,8 @@ export interface Spot {
   known?: boolean;
 }
 
+/** In the country a bus stop is called after the nearest house, «Kylätie 1250». That is the address of the people who live there: such a stop goes without a name. */
+export const called = (kind: Kind, name: string | null): string | null => (kind === 'stop' && name && /\s\d+\s?\p{L}?$/u.test(name) ? null : name);
 /** chains that keep a shop with coffee and tables at nearly every station */
 const HOSTS = /^(circle k|wog|okko|orlen|bp|abc|shell|moya|neste k|esso|okq8)\b/i;
 /** chains that sell fuel from a pump with a card reader and have no room to sit in */
@@ -96,14 +98,18 @@ export interface Verdict {
   near: Spot[];
   /** open: the ones he may be at, two or three; otherwise only the spot */
   among: Spot[];
+  /** open: a sight with a name right at his point, nearer than the likeliest place. It tells better where he is than one of the houses around it */
+  mark?: Spot;
   /** how many different people in the chat have named the place, and when the chat was last read */
   told: number; at: number;
 }
 /** where people on the road spend their time, by the stops of this trip */
 const FIT: Record<Kind, number> = { fuel: 0.8, burger: 1.2, cafe: 0.6, shop: 0.4, hotel: 0.5, station: 1, stop: 0.3, border: 0.9, wc: 0.08, sight: 0.05, flat: 0 };
 const OUTDOORS: ReadonlySet<Kind> = new Set<Kind>(['stop', 'border', 'sight']);
-/** metres within which a place counts at all */
-const FAR = 350;
+/** metres within which a place counts at all, and within which a sight is right where he is */
+const FAR = 350, HERE = 40;
+/** km/h: when the last point of a silent phone was faster, he only drove past what stands there. In his record he woke up somewhere else after 17 of 20 such silences, up to 75 km further */
+const PASSES = 45;
 
 const words = (s: string): string => s.toLowerCase().replace(/[’'`]/g, '').replace(/[^\p{L}\d]+/gu, ' ').trim();
 /** how many different people have named this place in the chat, and whether they used its own name or only said what kind of place it is */
@@ -141,6 +147,8 @@ export function where(spots: Spot[], p: Point, t: Local | null, a: Advice = {}):
   const flat = home(spots, p, t, a); if (flat) { const n = told(flat, a.heard).kind; return stays(p, t, a) ? { sure: flat.known || n >= 3 ? 'yes' : 'likely', spot: flat, near: [], among: [flat], told: n, at: a.heard?.to ?? 0 } : { sure: 'no', spot: null, near: [], among: [], told: 0, at: 0 }; }
   if (!top || top.w < 0.12) return { sure: 'no', spot: null, near, among: [], told: 0, at: 0 };
   const v = (p.kmh ?? 0) / 3.6, away = 0.25 + (v / 8) ** 2, share = top.w / (away + list.reduce((n, x) => n + x.w, 0)), n = told(top.s, a.heard), people = n.name || n.kind; // away: he may be somewhere that is not on the map, the more likely the faster he was
-  const lead = top.w / Math.max(0.01, list[1]?.w ?? 0), sure: Sure = (share > 0.68 && v < 2) || (people >= 3 && share > 0.6) ? 'yes' : share > 0.42 && lead > 1.7 && (v < 8 || people > 0) ? 'likely' : 'open';
-  return { sure, spot: top.s, near, among: sure === 'open' ? list.filter((x) => x === top || (x.w > top.w * 0.45 && x.s.kind !== 'hotel')).slice(0, 3).map((x) => x.s) : [top.s], told: people, at: a.heard?.to ?? 0 };
+  const lead = top.w / Math.max(0.01, list[1]?.w ?? 0); if (!p.fresh && (p.kmh ?? 0) > PASSES && people < 3) return { sure: 'no', spot: null, near, among: [], told: 0, at: 0 };
+  const sure: Sure = (share > 0.68 && v < 2) || (people >= 3 && share > 0.6) ? 'yes' : share > 0.42 && lead > 1.7 && (v < 8 || people > 0) ? 'likely' : 'open';
+  const mark = sure === 'open' && v < 5 ? spots.filter((s) => s.kind === 'sight' && s.name && s.m <= Math.min(HERE, top.s.m)).sort((x, y) => x.m - y.m)[0] : undefined;
+  return { ...(mark && { mark }), sure, spot: top.s, near: mark && !near.includes(mark) ? [...near, mark] : near, among: sure === 'open' ? list.filter((x) => x === top || (x.w > top.w * 0.45 && x.s.kind !== 'hotel')).slice(0, 3).map((x) => x.s) : [top.s], told: people, at: a.heard?.to ?? 0 };
 }

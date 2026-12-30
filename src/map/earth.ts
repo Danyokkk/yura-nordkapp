@@ -2,7 +2,8 @@
 // and the aurora oval for the current Kp. One mesh, one draw call; it fades into the vector map around zoom 5–6.
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import { subsolar } from '../core/sun.ts';
-import { DONE, patience } from './programs.ts';
+import { uncovered } from '../core/device.ts';
+import { DONE, YOUNG, patience } from './programs.ts';
 
 const FRAG = `#version 300 es
 precision highp float;
@@ -48,6 +49,9 @@ void main(){
 
 const HOST = '/img/earth/';
 interface Prog { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null>; a: number }
+/** how the map bends the ground: what the library hands to every own layer */
+export type Bent = Pick<CustomRenderMethodInput['shaderData'], 'variantName' | 'vertexShaderPrelude' | 'define'>;
+const frame = (): Promise<unknown> => new Promise((r) => { const t = setTimeout(r, 120); requestAnimationFrame(() => { clearTimeout(t); setTimeout(r); }); });
 
 export class Earth implements CustomLayerInterface {
   id = 'earth'; type = 'custom' as const; renderingMode = '2d' as const;
@@ -67,13 +71,15 @@ export class Earth implements CustomLayerInterface {
   private tex: WebGLTexture[] = [];
   /** when the pictures came, 0 before that */
   private born = 0;
+  /** it should be on the screen already and waits for its program or its pictures: then it fades in */
+  private late = false;
   private vbo: WebGLBuffer | null = null;
   private ibo: WebGLBuffer | null = null;
   private count = 0;
   private small: boolean;
 
   /** the pictures are asked for only when the planet is really on screen */
-  private lazy: boolean; private load: (() => void) | null = null;
+  private lazy: boolean; private load: (() => void) | null = null; private gl: WebGL2RenderingContext | null = null;
 
   constructor(small: boolean, lazy = false) {
     this.small = small; this.lazy = lazy;
@@ -81,7 +87,7 @@ export class Earth implements CustomLayerInterface {
   }
 
   onAdd(map: MlMap, gl: WebGL2RenderingContext): void {
-    this.map = map; this.progs.clear(); this.making.clear(); this.tex = []; // may be added again after the graphics card was lost
+    this.map = map; this.gl = gl; this.progs.clear(); this.making.clear(); this.tex = []; // may be added again after the graphics card was lost
     const N = 128, M = 134, v: number[] = [], idx: number[] = [];
     for (let j = 0; j <= M; j++) {
       const y = j < 3 ? [-1.2, -0.35, -0.1][j] : j > M - 3 ? [1.1, 1.35, 2.2][j - M + 2] : (j - 3) / (M - 6);
@@ -96,25 +102,24 @@ export class Earth implements CustomLayerInterface {
     gl.bindTexture(gl.TEXTURE_2D, null);
     const m = this.small ? '-m' : '';
     const get = async (f: string) => createImageBitmap(await (await fetch(HOST + f + '.webp')).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    this.load = () => { this.load = null; void Promise.all(['day-world', 'day-eu' + m, 'lights-world', 'lights-eu' + m].map(get)).then((im) => {
-      const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-      this.tex.forEach((t) => gl.deleteTexture(t)); this.born = performance.now();
-      this.tex = im.map((b) => {
-        const t = gl.createTexture()!;
+    const load = this.load = (): void => { this.load = null; void Promise.all(['day-world', 'day-eu' + m, 'lights-world', 'lights-eu' + m].map(get)).then(async (im) => {
+      const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), had = this.tex;
+      for (const [i, b] of im.entries()) { // one picture at a time: together they would stop the map for half a second on a phone
+        await frame(); await uncovered(); if (this.tex !== had || gl.isContextLost()) { im.forEach((b) => b.close()); return; }
+        const t = gl.createTexture()!, lamps = i > 1; gl.deleteTexture(had[i]); had[i] = t;
         gl.bindTexture(gl.TEXTURE_2D, t);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
+        if (lamps) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, b); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b); // the lamps are grey: a quarter of the memory
         gl.generateMipmap(gl.TEXTURE_2D);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
-        b.close();
-        return t;
-      });
-      gl.bindTexture(gl.TEXTURE_2D, null);
+        b.close(); gl.bindTexture(gl.TEXTURE_2D, null); if (this.bent && !this.late) { this.trial = this.bent; map.triggerRepaint(); await frame(); }
+      }
+      this.born = this.late ? performance.now() : 1;
       map.triggerRepaint();
       this.done();
-    }).catch(() => { this.tex = []; map.triggerRepaint(); this.done(); }); }; // without the pictures the vector map shows instead
+    }).catch(() => { this.done(); setTimeout(() => { if (this.gl === gl && this.tex.length && !this.born) { this.load = load; map.triggerRepaint(); } }, 8000); }); }; // the line broke: open water until they are asked for again, when the planet is on the screen
     if (!this.lazy) this.load();
   }
 
@@ -124,9 +129,12 @@ export class Earth implements CustomLayerInterface {
     gl.deleteBuffer(this.vbo); gl.deleteBuffer(this.ibo);
   }
 
-  private prog(gl: WebGL2RenderingContext, d: CustomRenderMethodInput['shaderData']): Prog | null {
-    const had = this.progs.get(d.variantName);
-    if (had) return had;
+  /** It is quiet on the page: the planet gets its program and its pictures now, so that the first way up does not stop for them. */
+  ahead(d: Bent, pictures: boolean): void { const gl = this.gl; if (!gl || gl.isContextLost()) return; this.bent = d; if (!this.progs.has(d.variantName)) { this.start(gl, d); this.trial = d; } if (pictures) this.load?.(); this.map!.triggerRepaint(); }
+  /** it draws a single point first, out of sight: only then the graphics card has finished the program and taken the pictures */
+  private trial: Bent | null = null; private bent: Bent | null = null;
+  /** Gives the program to the graphics card without waiting for it. */
+  private start(gl: WebGL2RenderingContext, d: Bent): { p: WebGLProgram; at: number } {
     let m = this.making.get(d.variantName);
     if (!m) {
       const sh = (t: number, src: string) => { const s = gl.createShader(t)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
@@ -136,9 +144,15 @@ export class Earth implements CustomLayerInterface {
       gl.linkProgram(p);
       this.making.set(d.variantName, m = { p, at: performance.now() });
     }
-    if (gl.getExtension('KHR_parallel_shader_compile') && !gl.getProgramParameter(m.p, DONE) && performance.now() - m.at < patience()) { this.map!.triggerRepaint(); return null; }
-    const p = m.p; this.making.delete(d.variantName); if (this.born) this.born = performance.now(); // it fades in from now on
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); this.tex = []; return null; } // the vector map shows instead
+    return m;
+  }
+  private prog(gl: WebGL2RenderingContext, d: Bent): Prog | null {
+    const had = this.progs.get(d.variantName);
+    if (had) return had;
+    const m = this.start(gl, d);
+    if (gl.getExtension('KHR_parallel_shader_compile') && (performance.now() - m.at < YOUNG || !gl.getProgramParameter(m.p, DONE)) && performance.now() - m.at < patience()) { this.late = true; this.map!.triggerRepaint(); return null; }
+    const p = m.p; this.making.delete(d.variantName); if (this.born && this.late) this.born = performance.now(); // it fades in from now on
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(gl.getProgramInfoLog(p), ...(gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderInfoLog(s))); this.tex = []; return null; } // only the names and the borders show then
     const u: Prog['u'] = {};
     for (const n of ['u_projection_matrix', 'u_projection_fallback_matrix', 'u_projection_tile_mercator_coords', 'u_projection_clipping_plane', 'u_projection_transition', 'u_projection_tile_origin', 'u_projection_tile_origin_position',
       'u_dayW', 'u_dayE', 'u_litW', 'u_litE', 'u_sun', 'u_eu', 'u_alpha', 'u_kp', 'u_t', 'u_lift', 'u_in']) u[n] = gl.getUniformLocation(p, n);
@@ -150,10 +164,13 @@ export class Earth implements CustomLayerInterface {
   render(glAny: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput): void {
     const gl = glAny as WebGL2RenderingContext, zoom = this.map!.getZoom();
     const alpha = Math.max(0, Math.min(1, (6.3 + this.hold - zoom) / 1.5));
+    if (this.trial && this.tex.length > 3) { const was = this.late, p = this.prog(gl, this.trial); this.late = was; if (p) { this.trial = null; gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); this.paint(gl, p, args, 0); gl.disable(gl.SCISSOR_TEST); } }
     if (!this.on || alpha <= 0 || this.tex.length < 4) return;
     this.load?.();
     const pr = this.prog(gl, args.shaderData);
-    if (!pr) return;
+    if (pr) this.paint(gl, pr, args, alpha);
+  }
+  private paint(gl: WebGL2RenderingContext, pr: Prog, args: CustomRenderMethodInput, alpha: number): void {
     const d = args.defaultProjectionData, { u } = pr, sun = subsolar(this.time ?? Date.now()), r = Math.PI / 180;
     gl.useProgram(pr.p);
     gl.uniformMatrix4fv(u.u_projection_matrix, false, d.mainMatrix as unknown as Float32Array);
@@ -168,8 +185,8 @@ export class Earth implements CustomLayerInterface {
     gl.uniform4f(u.u_eu, 13 / 32, 5 / 32, 8 / 32, 8 / 32);
     gl.uniform1f(u.u_alpha, alpha); gl.uniform1f(u.u_kp, this.kp); gl.uniform1f(u.u_t, (Date.now() / 1000) % 1000);
     gl.uniform1f(u.u_lift, 0.8);
-    const seen = this.born ? Math.min(1, (performance.now() - this.born) / 700) : 0; gl.uniform1f(u.u_in, seen);
-    if (this.born && seen < 1) this.map!.triggerRepaint();
+    if (!this.born && alpha) this.late = true; const seen = this.born ? Math.min(1, (performance.now() - this.born) / 700) : 0; gl.uniform1f(u.u_in, seen);
+    if (alpha && this.born && seen < 1) this.map!.triggerRepaint();
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
     gl.enableVertexAttribArray(pr.a); gl.vertexAttribPointer(pr.a, 2, gl.FLOAT, false, 0, 0);

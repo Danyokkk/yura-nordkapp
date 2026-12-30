@@ -20,14 +20,18 @@ export const WORDS = {
   bath: '[ву] душ[іе]?|приймає душ|після душу|миється|помитис[яь]|моется|помыться|shower|ванн\\p{L}*|саун[аиіуо]\\p{L}*',
 } as const;
 export type Word = keyof typeof WORDS;
-const FIND = (Object.entries(WORDS) as [Word, string][]).map(([w, p]) => [w, new RegExp(`(?<![\\p{L}\\d])(?:${p})(?![\\p{L}\\d])`, 'iu')] as const);
-/** advice, wishes and what is not there: «піди в мак», «краще в готель», «нахуй ті отелі» */
-const NOT = /(?<!\p{L})(?:пі?ди|йди|іди|їдь|їхай|сходи|зайди|заїдь|заїдеш|бігом|бігай|давай|краще|треба|тре|хоч[уе]ш?|хотів|замість|якби|якщо|нема|немає|нет|не|без|нах\p{L}*|похуй|поїдь|пошукай|шукай|знайди|найди|зніми|знімай|зняти|знімати|орендуй|орендувати|бронюй|забронюй|сними|снимай|снять|купи|закажи|був|була|було|були|вчора|завтра|потім|колись)(?!\p{L})/iu;
+/** Only the server listens, the page takes no more than goneTo() from here. Made at the first use, the patterns stay out of the page: iPhones before iOS 16.4 cannot read a look back. */
+interface Ear { find: (readonly [Word, RegExp])[]; /** advice, wishes and what is not there: «піди в мак», «краще в готель», «нахуй ті отелі» */ not: RegExp }
+let ear: Ear | null = null;
+const listen = (): Ear => (ear ??= {
+  find: (Object.entries(WORDS) as [Word, string][]).map(([w, p]) => [w, new RegExp(`(?<![\\p{L}\\d])(?:${p})(?![\\p{L}\\d])`, 'iu')] as const),
+  not: /(?<!\p{L})(?:пі?ди|йди|іди|їдь|їхай|сходи|зайди|заїдь|заїдеш|бігом|бігай|давай|краще|треба|тре|хоч[уе]ш?|хотів|замість|якби|якщо|нема|немає|нет|не|без|нах\p{L}*|похуй|поїдь|пошукай|шукай|знайди|найди|зніми|знімай|зняти|знімати|орендуй|орендувати|бронюй|забронюй|сними|снимай|снять|купи|закажи|був|була|було|були|вчора|завтра|потім|колись)(?!\p{L})/iu,
+});
 
 /** which places one line of the chat names */
 export function hear(line: string): Word[] {
-  const s = line.replace(/https?:\S+/g, ' ').replace(/[ʼ’`]/g, "'"); if (s.length > 160 || NOT.test(s)) return [];
-  return FIND.filter(([, r]) => r.test(s)).map(([w]) => w);
+  const s = line.replace(/https?:\S+/g, ' ').replace(/[ʼ’`]/g, "'"), { find, not } = listen(); if (s.length > 160 || not.test(s)) return [];
+  return find.filter(([, r]) => r.test(s)).map(([w]) => w);
 }
 
 /** words: how many different people used each word since he came here; quick: the same for the last eight minutes only, in which so many people have written at all */

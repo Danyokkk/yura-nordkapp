@@ -5,7 +5,7 @@ import {
 import { CP_COUNT, CUM, LANDS, LAST, R, cpIdx, cpKm, dist, lands, parseState, project, ser, step, type Land, type State, pointAt } from './core/route.ts';
 import { RoadPlanner } from './core/roads.ts';
 import { chance, mode, pace, speedOf, type Fix } from './core/pace.ts';
-import { counts, judge, type Doing, type Scene, type Shot, type Signs } from './core/doing.ts';
+import { counts, judge, type Doing, type Doze, type Scene, type Shot, type Signs } from './core/doing.ts';
 import { local, where, type Verdict } from './core/where.ts';
 import { goneTo } from './core/words.ts';
 import { gpx, journey, merge, parseTrack, record, roadKm, type TrackPt } from './core/track.ts';
@@ -13,7 +13,7 @@ import { forecast, type Forecast } from './core/forecast.ts';
 import { miles, type Mile, type MileId } from './core/miles.ts';
 import { trackStats, type TrackStats } from './core/stats.ts';
 import { auroraReach, dayInfo, phaseOf, sunPos, type DayInfo, type Phase, type SkyPos } from './core/sun.ts';
-import { cachedRoute, fetchRoute, fetchSeed, fetchTrack } from './data/api.ts';
+import { cachedRoute, fetchRoad, fetchRoute, fetchSeed, fetchTrack } from './data/api.ts';
 import { connectTracker, type RawPoint } from './data/tracker.ts';
 import { look } from './data/picture.ts';
 import { pollStream, stream, thumb } from './data/twitch.ts';
@@ -91,12 +91,14 @@ export function verdict(now = Date.now()): Verdict | null {
   const spots = move ? n.spots.map((s) => (s.at ? { ...s, m: Math.max(0, Math.round(s.m + (dist(...at, ...s.at) - dist(n.lat, n.lon, ...s.at)) * 1e3)) } : s)) : n.spots;
   atKey = key; return (atVal = where(spots, { kmh: live.speed ?? live.raw?.gpsKmh ?? n.kmh, still, fresh, quiet: now - live.seen }, live.land ? local(now, live.land.tz) : null, { indoors: lit, heard: n.heard }));
 }
+/** the server has seen him lie still; after three quarters of an hour without a newer picture nobody knows any more */
+const asleep = (now: number): Doze | null => { const z = here()?.sleep; return z && now - z.at < 45 * 6e4 ? z : null; };
 function signs(now: number): Signs {
   const open = live.conn !== 'hidden', fresh = now - live.seen < IDLE_MS;
   // a gap between two points: he is still in the car only when he has just been in one
   const out = dist(...pos(), ...GLOBE) < 0.4 && !((live.speed ?? 0) > 4); // the car has stopped at the globe: nobody stays in it there
   const car = fresh && !out && (live.speed == null ? now - live.lastCar < IDLE_MS : mode(live.speed, now, live.lastCar, live.seen) === 'car');
-  return { now, fresh, car, kmh: live.speed, still: standing(now), rode: (!out && live.ride.at) || null, place: out && !(open && counts(live.shot, now, standing(now)) && live.shot.inside) ? null : verdict(now) /* at the globe he stands at the globe, unless one sees him inside */, shot: open ? live.shot : null, gone: open ? goneTo(here()?.heard, now) : null, day: sunPos(now, ...pos()).alt > -4 };
+  return { now, fresh, car, kmh: live.speed, still: standing(now), rode: (!out && live.ride.at) || null, place: out && !(open && counts(live.shot, now, standing(now)) && live.shot.inside) ? null : verdict(now) /* at the globe he stands at the globe, unless one sees him inside */, shot: open ? live.shot : null, gone: open ? goneTo(here()?.heard, now) : null, sleep: open && live.stream.since !== 0 ? asleep(now) : null, day: sunPos(now, ...pos()).alt > -4 };
 }
 /** What he is doing now, as far as his phone, the map and his stream can tell. */
 export const scene = (now = Date.now()): Scene => { const s = judge(signs(now)); return numbers(now).finished ? { ...s, over: true, act: s.act === 'waiting' ? null : s.act } : s; };
@@ -276,7 +278,7 @@ async function peek(): Promise<void> {
   live.shot = p; emit('place');
 }
 /** what Twitch says about the stream: is it on, how many people watch */
-const askStream = (): void => void pollStream().then(() => { emit('stream'); void peek(); });
+const askStream = (): void => pollStream(() => { emit('stream'); void peek(); });
 /** By the borders; until they are here, by the server's word for a place nearby. */
 const landOf = (lat: number, lon: number): Land | null => landAt(lat, lon) ?? (live.now && dist(live.now.lat, live.now.lon, lat, lon) < 15 ? LANDS.find((l) => l.id === live.now!.land) ?? null : null);
 /** He hides his location or the tracker is silent: the shared recording still knows where he was last. */
@@ -286,6 +288,8 @@ function fromRecord(): void {
   live.seen = at; lsSet('yuraState', ser(live.st));
   arrived(p[0], p[1]);
 }
+/** the bends of the road are known for forty kilometres around the place where he was then */
+let bendsAt: [number, number] | null = null;
 /** Everything that depends on where he is. */
 function arrived(lat: number, lon: number): void {
   live.land = landOf(lat, lon);
@@ -296,6 +300,7 @@ function arrived(lat: number, lon: number): void {
   emit('fix');
   void weather();
   live.planner.plan(live.st);
+  if (!bendsAt || (dist(...bendsAt, lat, lon) > 25 && !document.hidden)) { if (bendsAt) void fetchRoad().catch(() => {}); bendsAt = [lat, lon]; }
   placeNear(lat, lon).then((x) => { live.place = x; emit('place'); }).catch(() => {});
 }
 /** An old speed is never shown as current. */
@@ -390,11 +395,14 @@ export function downloadGpx(): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 3e4);
 }
 export const gpsPoints = () => trip().reduce((n, p) => n + (p[3] ? 0 : 1), 0);
+/** His way is there: the shared recording has come, or this browser still knows most of it. The few points of the last minutes are no way. */
+export const hasWay = (): boolean => live.trk.length > 1 && (live.trkReady || live.trk.length > 50);
 
 /** later: the map is drawn, now the rest may come: the recorded way, borders, temperatures along the road, the sun. */
 export function start(later: Promise<void>): void {
   const saved = cachedRoute();
   if (saved) live.planner.restore(saved.pts, saved.n, live.st);
+  if (!live.planner.road) void live.planner.expect(fetchRoad(), live.st);
   live.planner.plan(live.st, live.st.lat == null); // without a position only draw; the request waits for the first point
   void firstNow().then(takeNow);
   tracker = connectTracker((e) => {

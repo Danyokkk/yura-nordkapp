@@ -1,5 +1,6 @@
 import { CAR_KMH, CP_KM, DEAD, START } from './config.ts';
-import { CUM, LANDS, LAST, R, dist, project, type Land } from './route.ts';
+import { KYIV } from './format.ts';
+import { CUM, LANDS, LAST, R, dist, kmOf, type Land } from './route.ts';
 import type { TrackPt } from './track.ts';
 
 export interface Day { t: number; km: number; drive: number }
@@ -19,7 +20,7 @@ export interface TrackStats {
   lands: { land: Land; t: number | null }[];
 }
 
-const kyivDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' });
+const kyivDay = new Intl.DateTimeFormat('en-CA', { timeZone: KYIV, year: 'numeric', month: '2-digit', day: '2-digit' });
 /** Midnight in Kyiv for the day of `ms`. The trip is in December, Kyiv is UTC+2. */
 export const dayStart = (ms: number): number => Date.parse(kyivDay.format(ms) + 'T00:00:00+02:00');
 
@@ -39,8 +40,8 @@ export function trackStats(trk: TrackPt[], now: number, landAt?: (lat: number, l
 
   for (let i = 0; i < trk.length; i++) {
     const p = trk[i], t = p[2] * 1e3;
-    const pr = project(p[0], p[1]);
-    if (pr.km > best && (i === 0 || pr.km - best < 400)) best = pr.km;
+    const at = kmOf(p);
+    if (at > best && (i === 0 || at - best < 400)) best = at;
     for (let k = 1; k <= LAST; k++) {
       if (stops[k] == null && (best >= CUM[k] || (k < LAST && dist(p[0], p[1], R[k].lat, R[k].lon) <= CP_KM))) stops[k] = Math.max(t, START);
     }

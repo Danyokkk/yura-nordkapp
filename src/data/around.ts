@@ -2,10 +2,11 @@
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { dist } from '../core/route.ts';
-import { unmanned, type Kind, type Spot } from '../core/where.ts';
+import { called, unmanned, type Kind, type Spot } from '../core/where.ts';
+import { asked } from './asked.ts';
 import { nameOf, type Place } from './names.ts';
 
-interface Tile { t: VectorTile; x: number; y: number; z: number }
+interface Tile { t: VectorTile; x: number; y: number; z: number; /** the file itself */ raw?: Uint8Array }
 export type Get = (z: number, x: number, y: number) => Promise<Tile>;
 
 /** tiles: address with {z}, {x} and {y}. Every tile is asked for once. */
@@ -13,9 +14,9 @@ export function tilesFrom(tiles: string, ms = 6000): Get {
   const had = new Map<string, Promise<Tile>>();
   return (z, x, y) => {
     const k = `${z}/${x}/${y}`; let p = had.get(k);
-    if (!p) had.set(k, (p = fetch(tiles.replace('{z}/{x}/{y}', k), { signal: AbortSignal.timeout(ms) }).then(async (r) => {
+    if (!p) had.set(k, (p = asked(tiles.replace('{z}/{x}/{y}', k), AbortSignal.timeout(ms)).then(async (r) => {
       if (!r.ok) throw Error('tile ' + r.status);
-      return { t: new VectorTile(new PbfReader(new Uint8Array(await r.arrayBuffer()))), x, y, z };
+      const raw = new Uint8Array(await r.arrayBuffer()); return { t: new VectorTile(new PbfReader(raw)), x, y, z, raw };
     })));
     p.catch(() => had.delete(k)); return p; // one that failed is asked for again next time
   };
@@ -91,9 +92,9 @@ export async function spotsAt(get: Get, lat: number, lon: number): Promise<Spot[
     const L = a?.t.layers.poi;
     for (let i = 0; i < (L?.length ?? 0); i++) {
       const f = L!.feature(i), p = f.properties as Record<string, string>, kind = KIND[p.subclass]; if (!kind) continue;
-      const [lo, la] = where(f, a!).coordinates as [number, number], m = dist(lat, lon, la, lo) * 1000, name = p['name:uk'] || p['name:latin'] || p.name || null; if (m > REACH || (!name && (kind === 'sight' || kind === 'stop' || kind === 'shop'))) continue;
-      const s: Spot = { kind, name, m: Math.round(m), at: [+la.toFixed(6), +lo.toFixed(6)] }; if (kind === 'fuel' && unmanned(name)) s.staff = false;
-      if (!out.some((o) => o.kind === kind && o.name === name && dist(la, lo, ...o.at!) < 0.15)) out.push(s);
+      const [lo, la] = where(f, a!).coordinates as [number, number], m = dist(lat, lon, la, lo) * 1000, name = p['name:uk'] || (kind === 'sight' && p['name:en']) || p['name:latin'] || p.name || null; if (m > REACH || (!name && (kind === 'sight' || kind === 'stop' || kind === 'shop'))) continue;
+      const s: Spot = { kind, name: called(kind, name), m: Math.round(m), at: [+la.toFixed(6), +lo.toFixed(6)] }; if (kind === 'fuel' && unmanned(name)) s.staff = false;
+      if (!out.some((o) => o.kind === kind && o.name === s.name && dist(la, lo, ...o.at!) < 0.15)) out.push(s);
     }
   }
   return out.sort((a, b) => a.m - b.m).slice(0, 40);

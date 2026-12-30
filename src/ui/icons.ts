@@ -4,6 +4,8 @@ const P: Record<string, string> = {
   whole: '<circle cx="5.6" cy="18.6" r="2.2"/><circle cx="18.4" cy="5.4" r="2.2"/><path d="M7.8 18.6h7.4a3.3 3.3 0 0 0 0-6.6H8.8a3.3 3.3 0 0 1 0-6.6h7.4"/>',
   layers: '<path d="m12 3.6 8.6 4.6L12 12.8 3.4 8.2zM4.2 12.6l7.8 4.2 7.8-4.2M4.2 16.6l7.8 4.2 7.8-4.2"/>',
   share: '<path d="M12 15.2V3.8M7.8 7.6 12 3.4l4.2 4.2M5 12.4v6.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.2"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="5.4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18.6" cy="12" r="2"/></g>',
+  arrow: '<path d="M12 3.6 18.6 19.4 12 15.8 5.400 19.400z" fill="currentColor"/>',
   refresh: '<path d="M19.6 11.2A7.8 7.8 0 0 0 5.4 8.2M4.4 12.8a7.8 7.8 0 0 0 14.2 3M5 3.8v4.6h4.6M19 20.2v-4.6h-4.6"/>',
   download: '<path d="M12 3.8v11.4M7.8 11.2 12 15.4l4.2-4.2M5 19.8h14"/>',
   play: '<path d="M7.6 4.9v14.2a.7.7 0 0 0 1.07.6l11.2-7.1a.7.7 0 0 0 0-1.2L8.67 4.3a.7.7 0 0 0-1.07.6z" fill="currentColor" stroke="none"/>',

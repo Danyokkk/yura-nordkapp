@@ -19,14 +19,14 @@ function parse(o: any): Weather | null {
 }
 /** Current weather for several points in one request. */
 export async function fetchWeather(pts: [number, number][], signal?: AbortSignal): Promise<(Weather | null)[]> {
-  const r = await fetch(`${WEATHER}?current=${FIELDS}&latitude=${pts.map((p) => p[0].toFixed(3))}&longitude=${pts.map((p) => p[1].toFixed(3))}`, { signal });
+  const r = await fetch(`${WEATHER}?current=${FIELDS}&latitude=${pts.map((p) => p[0].toFixed(3))}&longitude=${pts.map((p) => p[1].toFixed(3))}`, { signal: signal ?? AbortSignal.timeout(15e3) });
   if (!r.ok) throw Error('weather ' + r.status);
   const d = await r.json();
   return (Array.isArray(d) ? d : [d]).map(parse);
 }
 /** How much snow lies on branches and roofs there, 0..1: snowfall, thaw, rain and wind of the last four days played through hour by hour. */
 export async function fetchLoad(lat: number, lon: number): Promise<number | null> {
-  const r = await fetch(`${WEATHER}?hourly=temperature_2m,snowfall,rain,wind_speed_10m&past_days=4&forecast_days=1&timezone=UTC&latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}`);
+  const r = await fetch(`${WEATHER}?hourly=temperature_2m,snowfall,rain,wind_speed_10m&past_days=4&forecast_days=1&timezone=UTC&latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}`, { signal: AbortSignal.timeout(15e3) });
   if (!r.ok) return null;
   const h = (await r.json())?.hourly;
   return Array.isArray(h?.time) ? snowLoad(h.time.map((x: string) => Date.parse(x + 'Z')), h.temperature_2m, h.snowfall, h.rain, h.wind_speed_10m, Date.now()) : null;
@@ -75,7 +75,7 @@ const SPARSE: [number, number][] = [
 ];
 export async function fetchTempPoints(): Promise<{ at: number; points: TempPoint[] }> {
   try {
-    const r = await fetch('/api/weather');
+    const r = await fetch('/api/weather', { signal: AbortSignal.timeout(25e3) });
     if (r.ok && /json/.test(r.headers.get('content-type') ?? '')) {
       const d = await r.json();
       if (Array.isArray(d?.points)) return { at: Math.min(d.at ?? Date.now(), Date.now()), points: d.points };
@@ -87,7 +87,7 @@ export async function fetchTempPoints(): Promise<{ at: number; points: TempPoint
 
 /** Planetary K index: how strong the aurora is now, 0..9. */
 export async function fetchKp(): Promise<number | null> {
-  const r = await fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json');
+  const r = await fetch('https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json', { signal: AbortSignal.timeout(15e3) });
   if (!r.ok) return null;
   const d = await r.json(), l = d?.[d.length - 1];
   const v = Array.isArray(l) ? parseFloat(l[1]) : parseFloat(l?.Kp);

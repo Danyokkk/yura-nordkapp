@@ -1,6 +1,6 @@
 // «Звідки це відомо»: what his phone, the map, the picture of his stream and the chat say, each on its own line, and what follows from them.
 // The same blue service signs that stand on the road stand here and on the map.
-import { about, kindName, nameOf } from '../core/deed.ts';
+import { about, kindName, nameOf, sightOf } from '../core/deed.ts';
 import { counts, type Scene } from '../core/doing.ts';
 import { local, open as opened, told, type Kind, type Spot } from '../core/where.ts';
 import { GLOBE } from '../core/config.ts';
@@ -15,11 +15,11 @@ const ICON: Record<Kind, string> = { fuel: 'fuel', burger: 'burger', cafe: 'cup'
 export const service = (k: Kind, size = 18): string => `<i class="svc-i">${icon(ICON[k], size)}</i>`;
 /** the name on a sign; a hotel has none */
 export const signName = (s: Spot, max = 22): string => { const n = s.kind === 'hotel' ? null : nameOf(s, max), k = kindName(s.kind); return n ?? k[0].toUpperCase() + k.slice(1); };
-/** What the sign over his head shows: the place, or the kinds of places when it may be one of several. Null: nothing to show. */
-export function signOf(s: Scene): { icons: Kind[]; text: string; sure: boolean } | null {
+/** What the sign over his head shows: the place, or the kinds of places when it may be one of several. short: for where the name has no room. Null: nothing to show. */
+export function signOf(s: Scene): { icons: Kind[]; text: string; short: string; sure: boolean } | null {
   if (!s.spot || s.doing === 'car' || s.doing === 'walk') return null;
-  const open = s.sure === 'open' && s.among.length > 1;
-  return { icons: open ? [...new Set(s.among.map((x) => x.kind))].slice(0, 3) : [s.spot.kind], text: open ? 'десь тут' : signName(s.spot, 18), sure: !open };
+  const open = s.sure === 'open' && s.among.length > 1, m = sightOf(s); if (m) return { icons: ['sight'], text: signName(m, 20), short: signName(m, 0), sure: true };
+  return { icons: open ? [...new Set(s.among.map((x) => x.kind))].slice(0, 3) : [s.spot.kind], text: open ? 'десь тут' : signName(s.spot, 18), short: open ? '' : signName(s.spot, 0), sure: !open };
 }
 
 type How = 'yes' | 'some' | 'no';
@@ -37,13 +37,14 @@ function map(now: number, s: Scene): string {
   if (s.spot?.kind === 'flat') return s.spot.known ? row('home', 'Автор сторінки', 'yes', 'Повідомив, що Юра винайняв квартиру.') : row('map', 'Карта', 'some', `Остання точка біля житлового будинку, і Юра тут уже ${span(standing(now))}.`);
   const v = verdict(now), end = atGlobe(now, s); if (end && !v?.near.length) return row('map', 'Карта', 'yes', `До глобуса ${end}\u00a0м. Це фініш подорожі.`);
   if (!v) return row('map', 'Карта', 'no', s.doing === 'car' ? 'Поки Юра їде, місця навколо не рахуються.' : 'Поруч немає місць, де зазвичай зупиняються.');
-  const t = live.land ? local(now, live.land.tz) : null, globe = end != null && !s.spot /* he stands at the globe, not in one of them */, his = new Set(globe || v.sure === 'no' ? [] : v.among), l = [...v.near].slice(0, 5).sort((a, b) => a.m - b.m);
+  const t = live.land ? local(now, live.land.tz) : null, globe = end != null && !s.spot /* he stands at the globe, not in one of them */, his = new Set(globe || v.sure === 'no' ? [] : v.mark ? [...v.among, v.mark] : v.among), l = [...new Set(v.mark ? [v.mark, ...v.near] : v.near)].slice(0, 5).sort((a, b) => a.m - b.m);
   if (!l.length) return row('map', 'Карта', 'no', 'Поруч немає місць, де зазвичай зупиняються.');
   const say = (x: Spot): string => (x.staff === false ? 'лише колонки' : t && opened(x.hours, t) === false ? 'зараз зачинено' : '');
   return row('map', 'Карта', globe || v.sure === 'yes' ? 'yes' : v.sure === 'no' ? 'no' : 'some', end ? `До глобуса ${end}\u00a0м, це фініш подорожі. Навколо:` : 'Навколо останньої точки:', `<ul class="why-spots">${l.map((x) => `<li${his.has(x) ? ' data-on' : ''}>${service(x.kind, 16)}<span>${esc(signName(x, 30))}${say(x) ? `<small>${say(x)}</small>` : ''}</span><em>${x.m}\u00a0м</em></li>`).join('')}</ul>`);
 }
 function picture(now: number, s: Scene): string {
   const p = live.shot, name = 'Кадр ефіру';
+  const z = s.act === 'sleeping' ? live.now?.sleep : null; if (z) return row('camera', name, s.seems ? 'some' : 'yes', `О\u00a0${fmtTime(z.at)} видно ту саму кімнату: уже ${span(z.at - z.since)} у ній майже нічого не рухається. Юра${s.seems ? ', схоже,' : ''} спить.`);
   if (!live.stream.since) return row('camera', name, 'no', live.stream.since === 0 ? 'Ефір зараз вимкнено.' : 'Ще не відомо, чи йде ефір.');
   if (s.doing === 'car' && s.by === 'phone') return row('camera', name, 'no', 'Телефон і так каже, що Юра в машині.');
   if (!p || !counts(p, now, standing(now))) return row('camera', name, 'no', 'Свіжого кадру з цього місця ще немає.');

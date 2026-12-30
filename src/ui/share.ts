@@ -55,5 +55,5 @@ export async function shareCard(): Promise<void> {
     if (a === 'link') void navigator.clipboard.writeText(`${text} ${siteUrl()}`).then(() => toast('Посилання скопійовано'), () => toast('Браузер не дав скопіювати'));
   });
   d.addEventListener('close', () => { d.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); });
-  document.body.append(d); d.showModal();
+  toast(''); document.body.append(d); d.showModal();
 }

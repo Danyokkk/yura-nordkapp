@@ -37,11 +37,12 @@ export function desk(p: Pixels): number {
 }
 
 // «Впав інтернет, скоро вернусь!» stands at the same place every time. The picture behind it is an old one, so it says nothing about now.
-const LETTERS = [1233, 1331, 1359, 1364, 1368, 1383, 1388, 1392, 1395, 1399, 1409, 1414, 1418, 1430, 1477, 1483, 1489, 1508, 1512, 1516, 1531, 1536, 1548, 1564, 1571, 1660, 1678, 1782];
-const GAPS = [1231, 1329, 1353, 1360, 1366, 1381, 1389, 1397, 1404, 1411, 1417, 1429, 1436, 1476, 1488, 1506, 1511, 1525, 1529, 1537, 1551, 1561, 1569, 1632, 1663, 1680, 1780, 1784];
+export const LETTERS = [1233, 1331, 1359, 1364, 1368, 1383, 1388, 1392, 1395, 1399, 1409, 1414, 1418, 1430, 1477, 1483, 1489, 1508, 1512, 1516, 1531, 1536, 1548, 1564, 1571, 1660, 1678, 1782];
+export const GAPS = [1231, 1329, 1353, 1360, 1366, 1381, 1389, 1397, 1404, 1411, 1417, 1429, 1436, 1476, 1488, 1506, 1511, 1525, 1529, 1537, 1551, 1561, 1569, 1632, 1663, 1680, 1780, 1784];
+/** The letters are white: by how much they are brighter than the gaps between them. On the card by 46 at least, also in a blurred picture, elsewhere by 20 at most. */
 export function standby(p: Pixels): boolean {
-  const white = (at: number[]): number => at.filter((k) => light(p, ((100 + Math.floor(k / 122)) * FW + 50 + (k % 122)) * 4) > 170).length / at.length;
-  return white(LETTERS) - white(GAPS) > 0.5;
+  const mean = (at: number[]): number => at.reduce((s, k) => s + light(p, ((100 + Math.floor(k / 122)) * FW + 50 + (k % 122)) * 4), 0) / at.length;
+  return mean(LETTERS) - mean(GAPS) > 32;
 }
 
 /** small: 64 × 36, fine: 220 × 124 pixels; sun: its height above the horizon where he is, degrees */

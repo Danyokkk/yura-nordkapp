@@ -2,13 +2,15 @@
 import { CAR_KMH, DEAD, IDLE_MS, PLAY_MS, START, TOTAL } from '../core/config.ts';
 import { REST_MS } from '../core/doing.ts';
 import { CP_COUNT, LAST, LANDS, R } from '../core/route.ts';
-import { dhms, fmtDateLong, fmtRange, fmtTemp, fmtTimeIn, fmtWhen, km, plural, span } from '../core/format.ts';
+import { KYIV, dhms, fmtDateLong, fmtRange, fmtTemp, fmtTimeIn, fmtWhen, km, plural, span } from '../core/format.ts';
 import { kindOf } from '../data/weather.ts';
 import { channelUrl, stream } from '../data/twitch.ts';
-import { downloadGpx, gpsPoints, isFresh, live, numbers, polarNightIn, pos, simulation, sky, stats } from '../live.ts';
+import { downloadGpx, hasWay, isFresh, live, numbers, polarNightIn, pos, simulation, sky, stats } from '../live.ts';
 import { daysChart, fanChart, lightStrip } from './charts.ts';
 import { $, h, put, toast } from './dom.ts';
 import { icon } from './icons.ts';
+import { gpxText } from './say.ts';
+import { isOpen } from './sheet.ts';
 import { fillWhy } from './why.ts';
 
 const root = $('more');
@@ -36,7 +38,7 @@ const SECTIONS = `
 <details><summary>Сцена «Поруч» і фото дороги</summary><p>Це справжнє місце, де зараз Юра. Дорога, рельєф, будинки, ліс і вода взяті з карт і супутникових знімків, погода, сніг і світло теж справжні. Дерева, фасади, машина й сам Юра домальовані. Коли GPS мовчить, машина ще трохи їде далі приблизно, і сцена про це каже.</p><p>У Фінляндії та Норвегії вздовж траси стоять відкриті дорожні камери, вони позначені на карті. Сцена показує фото з найближчої до Юри. Де такої камери поруч немає, є посилання на те саме місце в Google Street View. Ті фото зняли раніше, часто влітку.</p></details>
 <details><summary>Світло, погода, сяйво</summary><p>Карта освітлена справжнім сонцем у тому місці, де зараз Юра: день, сутінки й ніч настають разом із ним. Планета здалеку показує справжню межу дня і ночі. Температура й сніг це розрахунок погодної моделі Open-Meteo, точки оновлюються раз на 15 хвилин. Сяйво залежить від індексу Kp від NOAA.</p></details>
 </section>
-<section class="src"><h2>Джерела</h2><p>Координати: <a href="https://rtirl.com" target="_blank" rel="noopener">RealtimeIRL</a>, публічний ключ Юри. Дороги: <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a>. Карта: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, дані <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>. Рельєф: <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>. Планета: NASA Blue Marble і Black Marble. Супутник: Esri, Maxar, Earthstar Geographics. Дорожні камери: <a href="https://www.digitraffic.fi/en/" target="_blank" rel="noopener">Fintraffic / digitraffic.fi</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, і <a href="https://www.vegvesen.no/trafikk/" target="_blank" rel="noopener">Statens vegvesen</a>, <a href="https://data.norge.no/nlod/en/2.0" target="_blank" rel="noopener">NLOD</a>. Погода: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Сонячна активність: NOAA SWPC. Ефір: Twitch, decapi.me. Смайли й значки в чаті: Twitch, <a href="https://7tv.app" target="_blank" rel="noopener">7TV</a>. Кордони: Natural Earth. Шрифти: Road UA (Андрій Константинов, Mint Type), Fixel (MacPaw).</p><p>Це неофіційна сторінка підтримки. Уся подорож належить Юрі.</p></section>`;
+<section class="src"><h2>Джерела</h2><p>Координати: <a href="https://rtirl.com" target="_blank" rel="noopener">RealtimeIRL</a>, публічний ключ Юри. Дороги: <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a>. Карта: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, дані <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>. Рельєф: <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>. Планета: NASA Blue Marble і Black Marble. Супутник: Esri, Maxar, Earthstar Geographics. Дорожні камери: <a href="https://www.digitraffic.fi/en/" target="_blank" rel="noopener">Fintraffic / digitraffic.fi</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, і <a href="https://www.vegvesen.no/trafikk/" target="_blank" rel="noopener">Statens vegvesen</a>, <a href="https://data.norge.no/nlod/en/2.0" target="_blank" rel="noopener">NLOD</a>. Погода: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Сонячна активність: NOAA SWPC. Ефір: Twitch, decapi.me. Смайли й значки в чаті: Twitch, <a href="https://7tv.app" target="_blank" rel="noopener">7TV</a>. Кордони: Natural Earth. Шрифти: Road UA (Андрій Константинов, Mint Type, CC BY-ND 4.0), Fixel (MacPaw, OFL).</p><p>Це неофіційна сторінка підтримки. Уся подорож належить Юрі.</p></section>`;
 
 export function buildMore(replay: () => void): void {
   if (built) return;
@@ -52,7 +54,7 @@ const rowsOf = (el: HTMLElement, rows: string[]) => { const s = rows.join(''); i
 let heavyAt = 0, heavyKey = '';
 /** Text every time, charts at most every ten seconds, and only while the panel is open. */
 export function updateMore(force = false): void {
-  if (!built || root.hidden) return;
+  if (!built || (!force && !isOpen())) return;
   const now = Date.now(), n = numbers(now), sim = simulation(now), w = live.weather, s = stats(now), sk = sky(now);
 
   fillWhy($('m-why'));
@@ -86,7 +88,7 @@ export function updateMore(force = false): void {
     const k = kindOf(w.code), feels = w.feels != null && Math.abs(w.feels - w.temp) >= 2 ? `, відчувається як ${fmtTemp(w.feels)}` : '';
     put($('m-wx'), `${fmtTemp(w.temp)}, ${k.text}${feels}${w.wind != null ? `. Вітер ${Math.round(w.wind)}\u00a0км/\u2060год` : ''}${w.snowDepth ? `, снігу ${Math.max(1, Math.round(w.snowDepth * 100))} см` : ''}.`);
   } else put($('m-wx'), 'Температура недоступна.');
-  const tz = live.land?.tz ?? 'Europe/Kyiv', d = sk.day, pn = polarNightIn(now);
+  const tz = live.land?.tz ?? KYIV, d = sk.day, pn = polarNightIn(now);
   put($('m-light'), (d.rise && d.set ? `Сонце сходить о ${fmtTimeIn(d.rise, tz)} і сідає о ${fmtTimeIn(d.set, tz)} за місцевим часом: ${span(d.length)} світла.` : d.length ? 'Полярний день.' : 'Полярна ніч: сонце сьогодні не зійде.')
     + (pn != null && pn > 5 ? ` Полярна ніч почнеться через ${km(pn)} км.` : ''));
   if (live.kp != null) {
@@ -97,10 +99,10 @@ export function updateMore(force = false): void {
 
   // road and stream
   if (s) put($('m-road'), `${s.rides} ${plural(s.rides, 'поїздка', 'поїздки', 'поїздок')} автостопом і ${Math.round(s.drive / 36e5)} год на колесах.${s.longestRide ? ` Найдовша без зупинки: ${km(s.longestRide.km)} км, ${fmtDateLong(s.longestRide.from)}.` : ''} Це оцінка за записом GPS.`);
-  const g = $('m-gpx'); const gt = `Завантажити GPX, ${km(gpsPoints())} точок`;
+  const g = $<HTMLButtonElement>('m-gpx'), gt = gpxText(); g.disabled = $<HTMLButtonElement>('m-replay').disabled = !hasWay();
   if (g.dataset.t !== gt) { g.dataset.t = gt; g.innerHTML = icon('download', 18) + gt; }
   const day = Math.min(14, Math.max(1, Math.floor((now - START) / 864e5) + 1));
-  put($('m-live'), now < START ? 'Ефір почнеться зі стартом.' : `Ефір триває, день ${day} з 14: ${dhms(Math.min(now, DEAD) - START)} від старту. ${stream.since ? `Поточний стрім на Twitch іде ${dhms(now - stream.since)}${stream.viewers != null ? `, дивляться ${km(stream.viewers)}` : ''}.` : stream.since === 0 ? 'Стрім на Twitch зараз вимкнено.' : ''}`);
+  put($('m-live'), now < START ? 'Ефір почнеться зі стартом.' : `Ефір триває, день ${day} з 14: ${dhms(Math.min(now, DEAD) - START)} від старту. ${stream.since ? `Поточний стрім на Twitch іде${stream.exact ? ' ' + dhms(now - stream.since) : ''}${stream.viewers != null ? `, дивляться ${km(stream.viewers)}` : ''}.` : stream.since === 0 ? 'Стрім на Twitch зараз вимкнено.' : ''}`);
 
   // new roads or a new recording change the whole picture, so the charts follow at once
   const key = `${Math.round(n.done + n.rem)}|${live.trkReady}|${!!s}|${!!sim}`;

@@ -34,9 +34,11 @@ function meeting(l: Lane, all: Lane[]): [Lane[], Lane[]] {
 /** Metres from a place to the edge of the nearest of these streets, below 0 on it. */
 function away(list: Lane[], x: number, z: number): number {
   let d = 99;
-  for (const { p, way: { half }, box: [a, b, c, e] } of list) {
-    const m = half + 9; if (x < a - m || x > b + m || z < c - m || z > e + m) continue;
-    for (let i = 1; i < p.length; i++) { const [ax, az] = p[i - 1], bx = p[i][0] - ax, bz = p[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1))); d = Math.min(d, Math.hypot(x - ax - bx * t, z - az - bz * t) - half); }
+  for (let k = 0; k < list.length; k++) { // asked for every point of every street: no small arrays here
+    const l = list[k], p = l.p, b = l.box, half = l.way.half, m = half + 9; if (x < b[0] - m || x > b[1] + m || z < b[2] - m || z > b[3] + m) continue;
+    let ax = p[0][0], az = p[0][1], best = 1e9;
+    for (let i = 1; i < p.length; i++) { const q = p[i], bx = q[0] - ax, bz = q[1] - az, t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1))), ex = x - ax - bx * t, ez = z - az - bz * t; best = Math.min(best, ex * ex + ez * ez); ax = q[0]; az = q[1]; }
+    d = Math.min(d, Math.sqrt(best) - half);
   }
   return d;
 }

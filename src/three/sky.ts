@@ -1,9 +1,11 @@
 // The sky above him: colours by the real height of the sun, the moon with its real phase, real stars, clouds, hills and the aurora where the oval is now.
-import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, Matrix4, Mesh, PMREMGenerator, Points, Scene, ShaderMaterial, SphereGeometry, Vector3, type Texture, type WebGLCubeRenderTarget, type WebGLRenderer } from 'three';
+import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, Matrix4, Mesh, PerspectiveCamera, PMREMGenerator, Points, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderTarget, type Material, type Texture, type WebGLCubeRenderTarget, type WebGLRenderer } from 'three';
 import { stars } from '../core/stars.ts';
+import { untouched } from '../core/device.ts';
 import type { Cond } from './cond.ts';
 import { lite, onBack } from './gl.ts';
 import { noiseTex } from './noise.ts';
+import { prepare } from './prepare.ts';
 
 export interface Light {
   zen: Color; hor: Color; glow: Color; sun: Color; amb: Color; ground: Color;
@@ -83,7 +85,7 @@ void main() {
   if (a < R && uMoon.y > -.02) {
     vec3 r = normalize(d - uMoon * md), n = normalize(r * (a / R) - uMoon * sqrt(max(0., 1. - a * a / (R * R))));
     float lit = smoothstep(-.05, .16, dot(n, uSun)), sea = .72 + .38 * n1(n.xy * .22 + .3);
-    c = mix(c, vec3(1.7, 1.62, 1.45) * sea * lit + c * (1. - lit), smoothstep(R, R * .93, a));
+    c = mix(c, vec3(1.7, 1.62, 1.45) * sea * lit + c * (1. - lit), (1. - smoothstep(R * .93, R, a)));
   }
   c += aurora(d);
   // clouds on a flat layer, thin at the edge of the covered part
@@ -118,7 +120,7 @@ void main() {
   vA = uVis * min(1., .3 + q * .26) * smoothstep(.0, .16, up) * mix(tw, 1., smoothstep(.1, .8, up));
   gl_PointSize = (1.3 + q * .62) * uPx; vC = aS.y < .35 ? vec3(.78, .87, 1.) : aS.y < 1. ? vec3(1., .97, .9) : vec3(1., .85, .7);
 }`;
-const SF = /* glsl */ `varying vec3 vC; varying float vA; void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(vC, vA * smoothstep(.5, .12, d)); }`;
+const SF = /* glsl */ `varying vec3 vC; varying float vA; void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(vC, vA * (1. - smoothstep(.12, .5, d))); }`;
 
 export class Sky {
   dome: Mesh; stars: Points; mat: ShaderMaterial; smat: ShaderMaterial;
@@ -165,17 +167,31 @@ export class Sky {
   tick(t: number): void { this.mat.uniforms.uTime.value = t; this.smat.uniforms.uTime.value = t; }
 }
 
+/** what of the builder of three.js is needed to have its programs made ahead */
+interface Inner { _renderer: WebGLRenderer; _cubeSize: number; _setSize(n: number): void; _getSourceTarget(depth: boolean): unknown; _allocateTarget(): WebGLCubeRenderTarget; _applyPMREM(t: WebGLCubeRenderTarget): void; _cubeMapGenerator: { _boxMesh: Mesh; render(t: unknown, lod: number, m: Material): void } }
+/** Edge of the pictures that give the scene its reflections, a power of two. They are all soft colours: a small one looks the same where the chip is slow. The sky and the room take the same, because a program is made for one size only. */
+const SIZE = lite ? 128 : 256;
+export const mirrorOf = (r: WebGLRenderer, size = SIZE): PMREMGenerator => { const g = new PMREMGenerator(r), i = g as unknown as Inner; i._setSize = () => { i._cubeSize = size; }; return g; };
 /** The whole sky, the forest edge and the snow as one soft lamp: cloth, paint and wet asphalt pick up the colours around them. */
 export class SkyLight {
   private s = new Scene(); private gen: PMREMGenerator; private rt: WebGLCubeRenderTarget | null = null; private key = '';
   private u = { uZen: { value: new Color() }, uHor: { value: new Color() }, uGlow: { value: new Color() }, uSun: { value: new Vector3(0, 1, 0) }, uSnow: { value: new Color() }, uWood: { value: new Color() }, uUp: { value: 0 }, uAur: { value: 0 }, uTrees: { value: 1 }, uNorth: { value: new Vector3() } };
-  constructor(r: WebGLRenderer) {
-    this.gen = new PMREMGenerator(r); onBack(() => { this.gen = new PMREMGenerator(r); this.rt = null; this.key = ''; });
+  constructor(r: WebGLRenderer, size = SIZE) {
+    this.gen = mirrorOf(r, size); onBack(() => { this.gen = mirrorOf(r, size); this.rt = null; this.key = ''; });
     this.s.add(new Mesh(new SphereGeometry(10, 48, 32), new ShaderMaterial({ side: BackSide, depthWrite: false, toneMapped: false, uniforms: this.u, vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `varying vec3 vDir; uniform vec3 uZen, uHor, uGlow, uSun, uSnow, uWood, uNorth; uniform float uUp, uAur, uTrees;
 void main() { vec3 d = normalize(vDir); float up = max(d.y, 0.), az = max(dot(normalize(vec3(d.x, .0001, d.z)), normalize(vec3(uSun.x, .0001, uSun.z))), 0.);
   vec3 c = mix(uHor, uZen, 1. - pow(max(0., 1. - up), 3.4)); c = mix(c, uGlow, pow(az, 3.) * exp(-up * 4.) * .85 * uUp); c += uGlow * pow(max(dot(d, uSun), 0.), 7.) * .5 * uUp;
   c += vec3(.062, .185, .125) * uAur * smoothstep(-.2, .9, dot(d, uNorth)) * smoothstep(0., .25, d.y);
-  c = mix(c, uWood, .72 * uTrees * smoothstep(.17, .03, d.y)); c = mix(c, uSnow, smoothstep(.02, -.05, d.y)); gl_FragColor = vec4(c, 1.); }` })));
+  c = mix(c, uWood, .72 * uTrees * (1. - smoothstep(.03, .17, d.y))); c = mix(c, uSnow, (1. - smoothstep(-.05, .02, d.y))); gl_FragColor = vec4(c, 1.); }` })));
+  }
+  /** The graphics card builds the three programs for it beside the page. Asked for at once, the page would stand still until they are done. */
+  ready(): Promise<void> { return (this.made ??= this.teach().catch((e) => { console.warn(e); })); }
+  private made: Promise<void> | null = null;
+  private async teach(): Promise<void> {
+    await untouched(); const g = this.gen as unknown as Inner, maker = g._cubeMapGenerator, all = new Scene(), mats = new Set<Material>(), r = g._renderer;
+    g._setSize(0); g._getSourceTarget(true); const t = g._allocateTarget(); maker.render = (_t, _lod, m) => { mats.add(m); }; try { g._applyPMREM(t); } finally { delete (maker as Partial<typeof maker>).render; t.dispose(); }
+    const own = this.s.children[0] as Mesh; all.add(new Mesh(own.geometry, own.material)); for (const m of mats) all.add(new Mesh(maker._boxMesh.geometry, m));
+    const rt = new WebGLRenderTarget(1, 1); await prepare(all, new PerspectiveCamera(), { as(f) { const was = r.getRenderTarget(); r.setRenderTarget(rt); try { f(); } finally { r.setRenderTarget(was); } } }); rt.dispose();
   }
   /** aur: how bright the aurora is, 0..1; add: light that lamps leave in the air */
   make(c: Cond, L: Light, sun: Vector3, aur: number, add: number): Texture {

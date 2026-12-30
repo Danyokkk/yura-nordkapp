@@ -1,28 +1,29 @@
 // Snow that comes and goes with the real weather of the last days: on branches, rocks and the car. The pictures on the models are snowy, here it melts.
-import { BufferAttribute, ImageLoader, RepeatWrapping, SRGBColorSpace, Texture, type Material, type Mesh, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
+import { BufferAttribute, RepeatWrapping, SRGBColorSpace, Texture, type Material, type Mesh, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
+import { bitmap } from '../data/asked.ts';
 import { lite } from './gl.ts';
+import { bared, picUrl, type Pic } from './files.ts';
 import { noiseTex } from './noise.ts';
 
 /** load: snow on branches 0..1; depth: snow on the ground in metres */
 export const lying = { load: { value: 1 }, depth: { value: 0.3 } };
 
 /** Pictures of what the snow hides. Each is loaded when the weather uncovers it, not before. */
-type Pic = 'spruce' | 'birch' | 'grass' | 'tufts';
 const pics = new Map<Pic, { t: Texture; p: Promise<void> | null }>();
 export function pic(n: Pic): Texture {
   let x = pics.get(n);
-  if (!x) { x = { t: Object.assign(new Texture(), { flipY: n === 'tufts', colorSpace: SRGBColorSpace, anisotropy: n === 'grass' && !lite ? 8 : 4 }), p: null }; if (n === 'grass') x.t.wrapS = x.t.wrapT = RepeatWrapping; pics.set(n, x); }
+  if (!x) { x = { t: Object.assign(new Texture(), { flipY: false, colorSpace: SRGBColorSpace, anisotropy: n === 'grass' && !lite ? 8 : 4 }), p: null }; if (n === 'grass') x.t.wrapS = x.t.wrapT = RepeatWrapping; pics.set(n, x); }
   return x.t;
 }
 function need(n: Pic): void {
   pic(n); const x = pics.get(n)!;
-  x.p ??= new ImageLoader().loadAsync(`/img/scene/${n}${n === 'grass' && lite ? '-lite' : ''}.webp?v=${__BUILD__}`).then((i) => { x.t.image = i; x.t.needsUpdate = true; }).catch(() => { x.p = null; });
+  x.p ??= bitmap(picUrl(n), AbortSignal.timeout(6e4)).then((i) => { if (!i) throw Error(n); x.t.image = i; x.t.needsUpdate = true; }).catch(() => { x.p = null; });
 }
 /** called with every new state of the weather */
 export function lie(load: number, depth: number): void { lying.load.value = load; lying.depth.value = depth; }
 /** Asks for the pictures of the landscape that this weather uncovers; the figure on the map does without them. Ready when they have arrived. */
 export function uncover(): Promise<unknown> {
-  need('tufts'); if (lying.load.value < 0.97) { need('spruce'); need('birch'); } if (lying.depth.value < 0.42) need('grass');
+  bared(lying.load.value, lying.depth.value).forEach(need);
   return Promise.all([...pics.values()].map((x) => x.p));
 }
 const COMMON = `uniform float uLoad, uDepth; uniform sampler2D uN; float lum3(vec3 c) { return dot(c, vec3(.3, .59, .11)); }`;
@@ -93,7 +94,7 @@ export function thawCar(root: { traverse(f: (o: any) => void): void }): void {
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vCar; varying vec3 vFlat;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvCar = vec2(position.y * ${k.toFixed(5)} + ${y.toFixed(5)}, normal.y); vFlat = normalMatrix * (vCar.x > 1.2 ? vec3(0., 1., 0.) : vec3(0., .985, .17));`);
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vCar; varying vec3 vFlat; float gWetCar = 0.; ${COMMON}`).replace('#include <map_fragment>', `#include <map_fragment>
 { vec3 c = diffuseColor.rgb; float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b)), m = texture2D(uN, vMapUv * 9.).r * .75 + texture2D(uN, vMapUv * 31.).g * .25;
-  float snow = max(smoothstep(.05, .3, lo) * smoothstep(.45, .2, (hi - lo) / max(hi, .001)), smoothstep(.013, .05, lo) * smoothstep(1.15, 1., abs(c.g - c.b) / max(lo, .01)) * step(max(c.g, c.b) * 1.12, c.r));
+  float snow = max(smoothstep(.05, .3, lo) * (1. - smoothstep(.2, .45, (hi - lo) / max(hi, .001))), smoothstep(.013, .05, lo) * (1. - smoothstep(1., 1.15, abs(c.g - c.b) / max(lo, .01))) * step(max(c.g, c.b) * 1.12, c.r));
   float w = snow * smoothstep(.2, .6, vCar.y) * smoothstep(.76, .82, vCar.x) * (1. - smoothstep(-.1, .1, uLoad * 1.2 - .1 - m));
   diffuseColor.rgb = mix(c, vCar.x > 1.6 || (vCar.x > 1.0 && vCar.x < 1.33) ? vec3(.011, .012, .014) : diffuse * vec3(.235, .0085, .011), w); gWetCar = w; }`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, gWetCar);')

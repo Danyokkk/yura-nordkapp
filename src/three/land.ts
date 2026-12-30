@@ -1,8 +1,9 @@
 // A Nordic winter road that never ends: one 320 m tile with bends, hills, ploughed banks, forest and poles, shown three times and moved under Yura.
 import { BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, ShaderChunk, Vector2, Vector3, Vector4, type Material, type Object3D, type Sprite } from 'three';
-import { lite, meshes, model } from './gl.ts';
+import { best, lite, meshes } from './gl.ts';
 import { glow } from './fall.ts';
 import { fbm, noiseTex, rng, vnoise } from './noise.ts';
+import { task } from './prepare.ts';
 import { ASPH_M, SNOW_M, TRAMPLE, surfaces } from './surface.ts';
 import { lying, pic, thawCaps, thawRock, thawTree } from './thaw.ts';
 
@@ -105,7 +106,7 @@ vP = uv;
 #endif
 if (uFlat > .5) { // level snow up to the edge of the cliff, then nothing: the sea lies far below
   float edge = ${EDGE.toFixed(1)} + 2.2 * sin(vWo.x * .09 + 1.) + 1.1 * sin(vWo.x * .27), far = smoothstep(5., 14., length(vWo.xz));
-  float y = ${PLATEAU.toFixed(3)} + far * (.16 * sin(vWo.x * .31 + 1.) * sin(vWo.z * .27) + .3 * smoothstep(0., -60., vWo.z)) - max(0., vWo.z - edge) * 16.;
+  float y = ${PLATEAU.toFixed(3)} + far * (.16 * sin(vWo.x * .31 + 1.) * sin(vWo.z * .27) + .3 * (1. - smoothstep(-60., 0., vWo.z))) - max(0., vWo.z - edge) * 16.;
   transformed.y += y - vWo.y; vWo.y = y; }`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
 varying vec2 vG; varying vec3 vWo; varying float vLevel; uniform float uFlat, uSnow, uWet, uGlint, uDrift, uT, uDepth; uniform vec2 uWind, uTrail; uniform vec4 uBlob[${BLOBS}], uLamp[4]; uniform sampler2D uN, uSnowT, uAsphT, uTracks, uBoot, uGrass; float gSnow, gRough, gAo; vec2 gSlope;
@@ -130,7 +131,7 @@ ${real?.pars ?? ''}
   if (uFlat > .5) a = 30. + abs(vWo.x);
   float off = smoothstep(3.35, 3.95, a + (n - .5) * .9), lane = abs(mid - centre), lq = (lane - .78) / .34, tr = exp(-lq * lq);
 #ifdef REAL
-  if (vBlank > -.65) tr *= one ? smoothstep(2.95, 2.75, vH) : smoothstep(2.95, 2.995, vH); // where a road changes from one to the other the tracks scatter
+  if (vBlank > -.65) tr *= one ? (1. - smoothstep(2.75, 2.95, vH)) : smoothstep(2.95, 2.995, vH); // where a road changes from one to the other the tracks scatter
   float cov = (n - .5) * .7 + (st - .5) * .55 + broadly * .9 + (smoothstep(2.4, 3.6, a) * .55 + exp(-mid * mid * 5.) * .3) * few - (1. - few) * .8 + (uSnow - .5) * 1.5 - tr * (.95 - uSnow * .5);
   // where roads meet, cars turn in every direction: no single tracks, packed snow without an edge, the same on both roads
   vec4 pn = texture2D(uN, vP * .07); cov = mix(cov, (pn.g - .5) * .8 + (pn.r - .5) * .9 + broadly * .9 + .3 * few - (1. - few) * .8 + (uSnow - .5) * 1.5, worn); off *= 1. - worn * (1. - shut); tr *= 1. - worn;
@@ -145,7 +146,7 @@ ${real?.pars ?? ''}
   gSnow = max(gSnow, smoothstep(.2, .52, dr) * uDrift * .62);
   // the surface close up
   vec4 s1 = texture2D(uSnowT, g / ${SNOW_M.toFixed(6)}), s2 = texture2D(uSnowT, g.yx / ${(320 / 29).toFixed(6)}), as = texture2D(uAsphT, g / ${ASPH_M.toFixed(6)});
-  float bank = smoothstep(3.75, 4.5, a) * smoothstep(8.5, 6., a);
+  float bank = smoothstep(3.75, 4.5, a) * (1. - smoothstep(6., 8.5, a));
 #ifdef REAL
   bank *= (g.x < 0. ? smoothstep(6., 12., abs(g.y - uStand.y)) : 1.) * (1. - worn) * (1. - kerb);
 #else
@@ -173,7 +174,7 @@ ${real?.pars ?? ''}
   for (int i = 0; i < ${BLOBS}; i++) { vec4 b = uBlob[i]; if (b.z <= 0.) continue; vec2 e = (vWo.xz - b.xy) / b.zw; float d = dot(e, e); gAo *= 1. - .66 * exp(-d * (.55 + d * .8)); }
   vec3 asph = mix(vec3(.016, .018, .021), vec3(.135, .134, .136), as.z * as.z) * (.7 + .75 * as.w) * mix(1.3, .62, uWet);
   asph = mix(asph, vec3(.17, .175, .18), (1. - uWet) * .4 * n);
-  float dash = step(fract(g.y / 12.), .28) * smoothstep(.09, .06, mid) * step(.01, centre), edge = smoothstep(.07, .045, abs(a - 3.2)) * step(fract(g.y / 3.), .72);
+  float dash = step(fract(g.y / 12.), .28) * (1. - smoothstep(.06, .09, mid)) * step(.01, centre), edge = (1. - smoothstep(.045, .07, abs(a - 3.2))) * step(fract(g.y / 3.), .72);
   vec3 paint = vec3(.6);
 #ifdef REAL
   dash *= step(vBlank, .02); edge *= step(.01, centre); if (uYellow > .5) paint = mix(paint, vec3(.62, .40, .045), step(mid, .3));
@@ -193,9 +194,9 @@ ${real?.pars ?? ''}
 #ifdef REAL
     float bay = 0.;
 #else
-    float bay = g.x < 0. ? smoothstep(12.5, 8., abs(g.y - ${SPOT.toFixed(1)}) + (n - .5) * 4.) * smoothstep(8.1, 6.7, a + (spot - .5) * 2.6 + (tuft - .5)) : 0.;
+    float bay = g.x < 0. ? (1. - smoothstep(8., 12.5, abs(g.y - ${SPOT.toFixed(1)}) + (n - .5) * 4.)) * (1. - smoothstep(6.7, 8.1, a + (spot - .5) * 2.6 + (tuft - .5))) : 0.;
 #endif
-    float grit = max(smoothstep(5.1, 4.1, a + (n - .5) * 1.5 + (fine - .5) * .8), bay);
+    float grit = max((1. - smoothstep(4.1, 5.1, a + (n - .5) * 1.5 + (fine - .5) * .8)), bay);
     vec4 g2 = texture2D(uAsphT, g.yx * .390625); float peb = max(as.z, g2.z * .92), low = texture2D(uN, g * vec2(.19, .1875) + .11).r * .62 + texture2D(uN, g * vec2(.53, .53125) + .4).r * .38 + (peb - .5) * .05, pud = uWet * bay * smoothstep(.66, .70, low) * smoothstep(.9, 1., off) * smoothstep(.972, .99, vLevel); // water lies only where it is level
     vec3 grav = mix(vec3(.028, .025, .021), vec3(.27, .25, .225), peb * peb) * (.62 + .55 * fine) * mix(1., .55, uWet) * mix(1., .5, uWet * bay * smoothstep(.52, .67, low));
     float left = .012 + .15 * smoothstep(.36, .82, spot) + .055 * tuft + mix(.085 * hb, .05 * peb + .07 * fine, grit) + .03 * s1.z - .10 * smoothstep(.35, .85, broad) * smoothstep(6., 10., a) - uDepth * (1. + 2.2 * bank);
@@ -206,7 +207,7 @@ ${real?.pars ?? ''}
 #endif
     sn = mix(sn, sn * vec3(.80, .81, .82), smoothstep(-.07, .0, left) * (1. - few * .5)); // the last snow is thin and grey at its edges
     float k = bare * gSnow, sh = 1.; for (int i = 0; i < ${BLOBS}; i++) { vec4 b = uBlob[i]; if (b.z <= 0.) continue; vec2 e = (vWo.xz - b.xy) / b.zw; float d = dot(e, e); sh *= 1. - .6 * exp(-d * (.55 + d * .8)); }
-    gAo = mix(gAo, mix(1., .72, smoothstep(.05, .0, left) * (1. - pud)) * mix(.62, 1., mix(hb, peb, grit)) * sh, k);
+    gAo = mix(gAo, mix(1., .72, (1. - smoothstep(.0, .05, left)) * (1. - pud)) * mix(.62, 1., mix(hb, peb, grit)) * sh, k);
     gSlope = mix(gSlope, ((as.xy - .5) * 1.7 + (g2.yx - .5) * 1.5) * grit * (1. - pud) + vec2(tuft - .5) * .25 * (1. - grit), k);
     gRough = mix(gRough, mix(mix(.95, mix(.9, .55, uWet), grit), .06, pud), bare);
   }
@@ -215,7 +216,7 @@ ${real?.pars ?? ''}
 #ifdef REAL
   vec3 face = cross(dFdx(vWo), dFdy(vWo)); vec2 wx = vec2(dFdx(g.y), 0.), wy = vec2(dFdy(g.y), 0.); gWall = step(.5, kerb) * step(4.64, a) * step(abs(face.y), .4 * length(face));
   if (gWall > .5) { // the side of a bridge: an upright strip of concrete, its lower part stands back in the shade
-    float down = clamp((a - 4.65) / .03, 0., 1.), cap = few * smoothstep(.13, .07, down + (fine - .5) * .06), low = smoothstep(.40, .44, down);
+    float down = clamp((a - 4.65) / .03, 0., 1.), cap = few * (1. - smoothstep(.07, .13, down + (fine - .5) * .06)), low = smoothstep(.40, .44, down);
     vec3 beton = vec3(.30, .295, .28) * (.74 + .5 * textureGrad(uN, vec2(g.y * .043, down * .21), wx * .043, wy * .043).g) * (.86 + .28 * textureGrad(uN, vec2(g.y * .53, down * .037), wx * .53, wy * .53).r) * mix(1., .72, uWet) * mix(1., .34, low);
     diffuseColor.rgb = mix(beton, sn, cap); gSnow = cap; gRough = .88; gSlope = vec2(0.); gAo = mix(1., .8, low);
   }
@@ -227,27 +228,27 @@ ${real?.land ?? ''}`)
       .replace('#include <lights_fragment_begin>', LIGHTS)
       .replace('#include <normal_fragment_maps>', `
 #ifdef REAL
-{ float soft = smoothstep(140., 20., length(vViewPosition)); vec3 b = (vEx * gLandSlope.x + vEz * gLandSlope.y) * gLand;
+{ float soft = (1. - smoothstep(20., 140., length(vViewPosition))); vec3 b = (vEx * gLandSlope.x + vEz * gLandSlope.y) * gLand;
 #ifdef ROAD
   vec3 upright = cross(dFdx(vViewPosition), dFdy(vViewPosition));
   b += (vRx * gSlope.x + vRz * gSlope.y) * (1. - gLand); if (gWall > .5) normal = normalize(upright);
 #endif
   normal = normalize(normal - b * soft); }
 #else
-{ vec3 tx = normalize((viewMatrix * vec4(1., 0., 0., 0.)).xyz), tz = normalize((viewMatrix * vec4(0., 0., 1., 0.)).xyz); normal = normalize(normal - (tx * gSlope.x + tz * gSlope.y) * smoothstep(140., 20., length(vViewPosition))); }
+{ vec3 tx = normalize((viewMatrix * vec4(1., 0., 0., 0.)).xyz), tz = normalize((viewMatrix * vec4(0., 0., 1., 0.)).xyz); normal = normalize(normal - (tx * gSlope.x + tz * gSlope.y) * (1. - smoothstep(20., 140., length(vViewPosition)))); }
 #endif`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 reflectedLight.indirectDiffuse *= mix(vec3(.55, .70, .92) * gAo, vec3(1.), gAo); reflectedLight.indirectSpecular *= gAo * gAo; reflectedLight.directDiffuse *= .7 + .3 * gAo;
 #ifdef REAL
-for (int i = 0; i < 4; i++) { vec4 b = uPost[i]; if (b.w <= 0.) continue; vec3 e = b.xyz - vWo; float h2 = e.y * e.y, r2 = dot(e, e); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * smoothstep(16., 6., length(e.xz)); }
+for (int i = 0; i < 4; i++) { vec4 b = uPost[i]; if (b.w <= 0.) continue; vec3 e = b.xyz - vWo; float h2 = e.y * e.y, r2 = dot(e, e); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * (1. - smoothstep(6., 16., length(e.xz))); }
 reflectedLight.directDiffuse += diffuseColor.rgb * gLamp * (.5 + .5 * gAo);
 #else
-for (int i = 0; i < 4; i++) { vec4 b = uLamp[i]; if (b.w <= 0.) continue; float dz = mod(vG.y - b.z + 160., 320.) - 160.; vec2 e = vec2(vG.x - b.x, dz); float h2 = b.y * b.y, r2 = dot(e, e) + h2; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * smoothstep(16., 6., length(e)); }
+for (int i = 0; i < 4; i++) { vec4 b = uLamp[i]; if (b.w <= 0.) continue; float dz = mod(vG.y - b.z + 160., 320.) - 160.; vec2 e = vec2(vG.x - b.x, dz); float h2 = b.y * b.y, r2 = dot(e, e) + h2; reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .76, .5) * b.w * h2 * h2 / (r2 * r2) * (.6 + .4 * gAo) * (1. - smoothstep(6., 16., length(e))); }
 #endif`)
       .replace('#include <opaque_fragment>', `
 { // single crystals that catch the light and change as the eye moves
   vec3 vd = normalize(vViewPosition); float w = texture2D(uN, vG * 3.1 + vd.xy * .35).a * texture2D(uN, vG * 4.7 - vd.yx * .5).a;
-  outgoingLight += outgoingLight * smoothstep(.88, .98, w) * gSnow * 4.5 * uGlint * smoothstep(22., 2.5, length(vViewPosition)); }
+  outgoingLight += outgoingLight * smoothstep(.88, .98, w) * gSnow * 4.5 * uGlint * (1. - smoothstep(2.5, 22., length(vViewPosition))); }
 #include <opaque_fragment>`);
   };
   return { mat, u };
@@ -270,14 +271,20 @@ export class Land {
   private glows: Sprite[] = []; private posts: Object3D[] = [];
   /** the globe of Nordkapp and the railing at the cliff; stands still in the scene, only at the end of the way */
   cape = new Group();
-  ready: Promise<void>;
-  /** snow, asphalt and footprints are drawn */
-  paved = surfaces().ready;
-  constructor() {
-    const g = tile();
-    for (const k of [-1, 0, 1]) { const m = new Mesh(g, this.gm.mat); m.position.z = k * L; m.receiveShadow = true; this.tiles.add(m); }
-    this.root.add(this.tiles);
-    this.ready = this.plant();
+  constructor() { this.root.add(this.tiles); }
+  /** What stands beside every road in the north, real or drawn: trees, poles, rails, the sign, a lamp; and the pictures of snow and asphalt close by. Who visits him in a room does not wait for it. */
+  private kit: Promise<void> | null = null;
+  ready(): Promise<void> { return (this.kit ??= Promise.all([this.unpack(), surfaces().drawn()]).then(() => {}).catch((e) => { this.kit = null; throw e; })); }
+  /** The drawn road and the forest beside it. They stand in for a real place that does not come, and make the plateau at the end of the way. */
+  private made: Promise<void> | null = null; done = false;
+  grow(): Promise<void> { return (this.made ??= this.ready().then(() => this.pave()).then(() => this.plant()).then(() => { this.done = true; this.place(flat, this.grown[0], this.grown[1]); }).catch((e) => { this.made = null; throw e; })); }
+  private async pave(): Promise<void> {
+    if (this.tiles.children.length) return; await task(); const g = tile(); for (const k of [-1, 0, 1]) { const m = new Mesh(g, this.gm.mat); m.position.z = k * L; m.receiveShadow = true; this.tiles.add(m); } await task();
+  }
+  private async unpack(): Promise<void> {
+    const g = await best('props'), by = new Map<string, Mesh>(); if (this.props) return; g.scene.updateMatrixWorld(true); meshes(g.scene, (m) => { by.set(m.name, m); });
+    for (const n of ['snow_pole', 'guard_rail', 'road_sign']) { const m = by.get(n); if (m) { thawCaps(m); await task(); } }
+    this.sign = by.get('road_sign_face') ?? null; this.lampO = this.post(); this.power(this.on); this.props = by;
   }
   /** T: metres travelled; the road centre comes to x = cx at z = 0 */
   move(T: number, cx: number): void { const z = mod(T); this.root.position.set(cx - roadX(z), -roadY(z), -z); for (const p of this.parts) p.m.visible = !flat && p.m.count > 0 && Math.abs(p.z - z) < p.far; }
@@ -316,9 +323,7 @@ export class Land {
     };
   }
   private async plant(): Promise<void> {
-    const gltf = await model('props'), by = new Map<string, Mesh>(), r = rng(7);
-    gltf.scene.updateMatrixWorld(true);
-    meshes(gltf.scene, (m) => { by.set(m.name, m); }); this.props = by;
+    const by = this.props!, r = rng(7);
     const at = (x: number, y: number, z: number, ry: number, s = 1) => new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), ry), new Vector3(s, s, s));
     const q = lite ? 0.5 : 1;
     const P: Plant[] = [
@@ -339,7 +344,6 @@ export class Land {
       }
       this.spread(src, list, p.cast, p.name !== 'rock_snow', p.name === 'spruce_far' ? 340 : p.name === 'rock_snow' ? 140 : 190, p.name === 'rock_snow' ? '' : p.name === 'birch' ? 'birch' : 'spruce');
     }
-    for (const n of ['snow_pole', 'guard_rail', 'road_sign']) { const m = by.get(n); if (m) thawCaps(m); }
     // orange poles that show the plough where the road is, every 40 m on both sides
     const poles: Matrix4[] = [], pole = by.get('snow_pole');
     for (let z = 10; z < L; z += 40) for (const s of [-1, 1]) { const d = s * (s < 0 && Math.abs(z - SPOT) < 19 ? 8.3 : 4.95), x = roadX(z) + d; poles.push(at(x, ground(x, z) - 0.1, z, r() * 6, 1)); }
@@ -350,7 +354,7 @@ export class Land {
     const post = by.get('road_sign'), face = by.get('road_sign_face');
     if (post && face) {
       const z = SPOT + 9.5, x = roadX(z) - 8.4, g = new Group();
-      for (const k of [-1, 0, 1]) { const s = post.clone(), f = face.clone(); s.castShadow = true; f.material = (face.material as Material); const o = new Group(); o.add(s, f); o.position.set(x, ground(x, z) - 0.15, z + k * L); o.rotation.y = Math.PI - 0.2; g.add(o); this.sign = f; }
+      for (const k of [-1, 0, 1]) { const s = post.clone(), f = face.clone(); s.castShadow = true; f.material = (face.material as Material); const o = new Group(); o.add(s, f); o.position.set(x, ground(x, z) - 0.15, z + k * L); o.rotation.y = Math.PI - 0.2; g.add(o); }
       this.root.add(g); this.plates = g; this.tell();
     }
     this.lamp(); this.tufts(at);
@@ -380,7 +384,7 @@ export class Land {
     const mat = new MeshStandardMaterial({ map: pic('tufts'), alphaTest: 0.36, side: DoubleSide, roughness: 0.95 }); mat.alphaToCoverage = true;
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { uSway: this.sway, uDepth: lying.depth, uLoad: lying.load, uWet: this.gm.u.uWet, uN: { value: noiseTex() } });
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCell; varying float vUp; varying vec2 vAt; uniform float uSway, uDepth;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((uv.x + aCell) * .25, uv.y);')
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCell; varying float vUp; varying vec2 vAt; uniform float uSway, uDepth;').replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((uv.x + aCell) * .25, 1. - uv.y);')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
 vUp = uv.y; vAt = instanceMatrix[3].xz; { float ph = vAt.x * 1.3 + vAt.y * .9, k = uv.y * uv.y * .05; transformed.x += sin(uSway * 1.9 + ph) * k; transformed.z += cos(uSway * 1.6 + ph * 1.4) * k; transformed.y -= uDepth * .72 / max(.2, length(instanceMatrix[1].xyz)); }`);
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vUp; varying vec2 vAt; uniform float uLoad, uWet; uniform sampler2D uN;')
@@ -404,18 +408,20 @@ vUp = uv.y; vAt = instanceMatrix[3].xz; { float ph = vAt.x * 1.3 + vAt.y * .9, k
       im.receiveShadow = true; im.computeBoundingSphere(); this.root.add(im); this.parts.push({ m: im, z: (k + 0.5) * step + t * L, far: lite ? 62 : 95, all: list.length, tree: '' });
     } });
   }
-  private lamp(): void {
+  /** One street lamp; its arm points to +X, the road. */
+  private post(): Group {
     const steel = new MeshStandardMaterial({ color: new Color('#6b737c'), roughness: 0.55, metalness: 0.6 }), glass = (this.lampGlass = new MeshStandardMaterial({ color: 0xffffff, emissive: new Color('#ffd9a0'), emissiveIntensity: 0 }));
     const rod = (r0: number, r1: number, h: number) => { const g = new BufferGeometry(), n = 10, p: number[] = [], nn: number[] = [], ix: number[] = []; for (let i = 0; i <= n; i++) { const a = (i / n) * 6.2832; for (const [y, r] of [[0, r0], [h, r1]]) { p.push(Math.cos(a) * r, y, Math.sin(a) * r); nn.push(Math.cos(a), 0, Math.sin(a)); } if (i < n) { const k = i * 2; ix.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); } } g.setAttribute('position', new BufferAttribute(new Float32Array(p), 3)); g.setAttribute('normal', new BufferAttribute(new Float32Array(nn), 3)); g.setIndex(ix); return g; };
+    const o = new Group(), pole = new Mesh(rod(0.09, 0.06, 7.4), steel), arm = new Mesh(rod(0.045, 0.045, 1.9), steel), head = new Mesh(rod(0.13, 0.16, 0.55), steel), lens = new Mesh(rod(0.12, 0.12, 0.42), glass), g = glow(3.4, '#ffd9ab');
+    arm.rotation.z = -1.42; arm.position.y = 7.35; head.rotation.z = -1.5; head.position.set(1.75, 7.64, 0); lens.rotation.z = -1.5; lens.position.set(1.82, 7.57, 0); lens.scale.set(0.6, 1, 0.8);
+    g.position.set(1.95, 7.5, 0); o.add(pole, arm, head, lens, g); this.glows.push(g); return o;
+  }
+  private lamp(): void {
     // the first lamp lights Yura from the front, the others lead the eye along the road
     for (const dz of [-1.5, 38, 78, -44]) {
       const z = SPOT + dz, d = dz === -1.5 ? -8.2 : -6.6, x = roadX(z) + d, y = ground(x, z) - 0.2;
       for (const k of [-1, 0, 1]) {
-        const o = new Group(), pole = new Mesh(rod(0.09, 0.06, 7.4), steel), arm = new Mesh(rod(0.045, 0.045, 1.9), steel), head = new Mesh(rod(0.13, 0.16, 0.55), steel), lens = new Mesh(rod(0.12, 0.12, 0.42), glass);
-        arm.rotation.z = -1.42; arm.position.y = 7.35; head.rotation.z = -1.5; head.position.set(1.75, 7.64, 0); lens.rotation.z = -1.5; lens.position.set(1.82, 7.57, 0); lens.scale.set(0.6, 1, 0.8);
-        o.add(pole, arm, head, lens); o.position.set(x, y, z + k * L);
-        const g = glow(3.4, '#ffd9ab'); g.position.set(1.95, 7.5, 0); o.add(g); this.glows.push(g);
-        this.root.add(o); this.posts.push(o); this.lampO ??= o;
+        const o = this.lampO!.clone(); o.position.set(x, y, z + k * L); o.traverse((q) => { if ((q as Sprite).isSprite) this.glows.push(q as Sprite); }); this.root.add(o); this.posts.push(o);
       }
       this.lamps.push(new Vector3(x + 1.95, y + 7.5, z)); this.gm.u.uLamp.value[this.lamps.length - 1].set(d + 1.95, 7.3, z, 0);
     }
@@ -423,10 +429,10 @@ vUp = uv.y; vAt = instanceMatrix[3].xz; { float ph = vAt.x * 1.3 + vAt.y * .9, k
   /** A tree, rock or pole of the forest for somebody else; its material moves in the wind and carries the snow of today. */
   prop(name: string): Mesh | null { const m = this.props?.get(name) ?? null; if (m && /spruce|birch/.test(name)) this.windy(m.material as MeshStandardMaterial); return m; }
   private lampO: Group | null = null;
-  /** One more street lamp for somebody else; it burns together with mine. Its arm points to +X, the road. */
+  /** One more street lamp for somebody else; it burns together with mine. */
   lantern(): Group | null { const o = this.lampO?.clone() ?? null; o?.traverse((x) => { x.visible = true; }); return o; }
-  /** One more sign with the distances, seen by those who go along +Z. */
-  signpost(): Group | null { const a = this.props?.get('road_sign'), f = this.sign; if (!a || !f) return null; const g = new Group(), o = new Group(), s = a.clone(); s.castShadow = true; o.add(s, f.clone()); o.rotation.y = Math.PI - 0.2; g.add(o); return g; }
+  /** One more sign with the distances, seen by those who go along +Z; its posts are its own, they can be as long as the ground there wants them. */
+  signpost(): Group | null { const a = this.props?.get('road_sign'), f = this.sign; if (!a || !f) return null; const g = new Group(), o = new Group(), s = a.clone(); s.geometry = a.geometry.clone(); s.castShadow = true; o.add(s, f.clone()); o.rotation.y = Math.PI - 0.2; g.add(o); return g; }
   /** what bends the trees in the wind */
   get breeze(): { value: number } { return this.sway; }
   private props: Map<string, Mesh> | null = null; private woods: { m: InstancedMesh; all: number; tree: 'spruce' | 'birch' }[] = []; private woodG: Group | null = null; private grown = [1, 1];

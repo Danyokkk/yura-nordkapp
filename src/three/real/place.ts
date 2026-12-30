@@ -13,18 +13,15 @@ import { Blocks } from './blocks.ts';
 import { Cover } from './cover.ts';
 import { Edge } from './edge.ts';
 import { lookOf, realU } from './look.ts';
+import { heights, SHEETS } from './reach.ts';
 import { Rings } from './rings.ts';
 import { Road, WIDE } from './road.ts';
 import { lanes } from './streets.ts';
 
-/** zooms of the height tiles near, around and up to the horizon, and how far each reaches, metres */
-const NEAR = lite ? 14 : 15, HEIGHTS: [number, number][] = lite ? [[14, 240], [11, 1700], [9, 9000]] : [[15, 330], [14, 700], [12, 2400], [9, 16500]];
 /** cells from this size on carry the forest on their back: single trees do not stand that far away */
 const CANOPY = lite ? 24 : 32;
 /** up to «tertiary» a second road beside his may be the other carriageway */
 const MAJOR = 5;
-/** how far around him the map sheets are asked for, metres */
-const SHEETS = lite ? 450 : 750;
 /** metres per second on motorway, trunk, primary, secondary, tertiary and small roads */
 const FLOW = [30, 25, 22, 20, 14, 11];
 /** his phone is silent for longer than so many seconds: he drives on along the road for a while, then the same stretch again */
@@ -45,9 +42,9 @@ export class Place {
   /** hides the picture for a moment while something jumps */
   cut: (f: () => void) => void = (f) => f();
   private mats; private get: Get; private gone = false; private dirty = false; private busy = false; private laid = 0; private seen = 0; private px: [number, number, number] = [0, 0, 0];
-  tall: number; private ahead: Wish['ahead'];
+  tall: number; private ahead: Wish['ahead']; private land: Land; /** zooms and reach of the heights here */ private hs: [number, number][];
   constructor(w: Wish, land: Land) {
-    const shared = land.gm.u; this.ahead = w.ahead;
+    const shared = land.gm.u; this.ahead = w.ahead; this.land = land; this.hs = heights(w.norway);
     this.f = new Frame(w.lat, w.lon); this.get = tilesFrom(w.tiles, 15e3); this.relief = new Relief(this.f); this.atlas = new Atlas(this.f, this.get, w.norway); this.cover = new Cover(this.f, this.get);
     this.tall = 13 - 8 * smooth(66.5, 70, w.lat); shared.uYellow.value = +w.norway;
     this.mats = { land: lookOf(this.cover, this.u, shared, false, BLOBS), road: lookOf(this.cover, this.u, shared, true, BLOBS) };
@@ -55,10 +52,10 @@ export class Place {
     this.rings = new Rings(this.mats.land, (x, z, c) => this.shape(x, z, c)); this.root.add(this.inner); this.inner.add(this.rings.root); this.blocks = new Blocks(this, land, this.mats.road, w.lat); this.edge = new Edge(this, land); this.inner.add(this.blocks.root, this.edge.root); this.th = (w.head * Math.PI) / 180;
   }
   /** height of the bare ground */
-  bare = (x: number, z: number): number => this.relief.at(x, z, NEAR);
+  bare = (x: number, z: number): number => this.relief.at(x, z, this.hs[0][0]);
   roads(): Road[] { return this.main ? [this.main, ...this.opps] : []; }
   private shape(x: number, z: number, cell: number): number {
-    let y = this.relief.at(x, z, cell <= 2 ? NEAR : cell <= 6 ? 14 : cell <= 24 ? 12 : 9);
+    let y = this.relief.at(x, z, cell <= 2 ? this.hs[0][0] : cell <= 6 ? 14 : cell <= 24 ? 12 : 9);
     if (cell >= CANOPY && this.cover.what(x, z, this.px, cell < 40 ? 14 : cell < 130 ? 12 : 10)) y += smooth(90, 200, this.px[1]) * (1 - smooth(60, 150, this.px[2])) * this.tall * (0.62 + 0.55 * vnoise(x / 23, z / 23, 4096, 4096, 3));
     if (cell <= 32) for (const r of this.roads()) {
       const q = r.find(x, z, 15.9); if (!q || r.deck[Math.min(r.c.n - 1, Math.round(q.s / STEP))] === 1) continue;
@@ -92,6 +89,10 @@ export class Place {
   private halt(s: number): void { this.main?.halt(s); }
   /** metres to the left of the middle of the road when he stands beside it, walks on its edge or sits in a car */
   side(how: How): number { const m = this.main; if (!m) return 0; const h = m.at(this.s).half, b = this.narrow; return how === 'car' ? -laneOf(h) : -(h + (how === 'walk' ? 0.52 : 1.55) * (1 - b) + 0.16 * b); }
+  /** Where he waits the trees leave room, so that he and the sign beyond him are in sight. */
+  glade(x: number, z: number): boolean {
+    const m = this.main; if (!m || this.news?.how !== 'stand') return false; const a = m.at(this.s), dx = x - a.x, dz = z - a.z, on = dx * a.ux + dz * a.uz, d = dx * a.uz - dz * a.ux; return d < 0 && d > -(a.half + 11) && on > -2 && on < 13;
+  }
   /** 0..1: he is on a bridge, between the cars and the rail */
   get narrow(): number { return this.main?.bridge(this.s) ?? 0; }
   private jump(s: number): void { if (this.hidden) return; this.hidden = true; this.cut(() => { this.hidden = false; this.s = s; }); }
@@ -155,16 +156,19 @@ export class Place {
     this.toScene(x, r.high(s, d, p.half, x, y), y, pos); const sign = own ? 1 : -1; rot.set(-Math.atan(r.rise(s)) * sign, Math.atan2(p.ux, p.uz) + this.th + (own ? 0 : Math.PI), Math.atan(r.lean(s)) * sign, 'YXZ'); return true;
   }
 
+  /** What grows and stands here, as soon as its models have come: the graphics card learns it while the ground is still being measured. */
+  async things(): Promise<void> { await this.land.ready(); if (this.gone) return; await this.blocks.grow(); this.edge.make(); }
   /** Loads what is needed for the first look: the ground at his feet, his road, the pictures close to him. */
   async start(w: Wish): Promise<void> {
-    const h = this.th, car = w.how === 'car', far = HEIGHTS.slice(1).map(([z, r]) => this.relief.need(z, 0, 0, r)); void Promise.allSettled(far).then(() => { this.dirty = true; });
-    const pics = this.cover.need(0, 0); await Promise.all([this.atlas.need(0, 0, SHEETS), this.relief.need(HEIGHTS[0][0], 0, 0, HEIGHTS[0][1]), far[0]]);
-    const at = await this.way(0, 0, -Math.sin(h), Math.cos(h), car); if (this.under && this.main === null && at) { this.x = at.at.x; this.z = at.at.z; await Promise.all([this.relief.need(HEIGHTS[0][0], this.x, this.z, HEIGHTS[0][1]), this.relief.need(HEIGHTS[1][0], this.x, this.z, HEIGHTS[1][1]), this.cover.need(this.x, this.z)]); }
+    const h = this.th, car = w.how === 'car', [near, ...rest] = this.hs, far = rest.map(([z, r]) => this.relief.need(z, 0, 0, r)); void Promise.allSettled(far).then(() => { this.dirty = true; });
+    const pics = this.cover.need(0, 0); await Promise.all([this.atlas.need(0, 0, SHEETS), this.relief.need(near[0], 0, 0, near[1]), far[0]]); performance.mark('place: data');
+    const at = await this.way(0, 0, -Math.sin(h), Math.cos(h), car); if (this.under && this.main === null && at) { this.x = at.at.x; this.z = at.at.z; await Promise.all([...this.hs.slice(0, 2).map(([z, r]) => this.relief.need(z, this.x, this.z, r)), this.cover.need(this.x, this.z)]); }
     if (at) { const n = await this.plan(at); this.adopt(n); this.s = w.how === 'stand' ? n.main.foot(n.s) : n.s; if (w.how === 'stand') this.halt(this.s); }
     this.news = { at: w.at, x: 0, z: 0, s: this.s, how: w.how }; this.seat(this.s, this.side(w.how)); this.seen = this.relief.version;
-    await this.rings.move(this.x, this.z); if (this.main) await this.lay({ main: this.main, opps: this.opps, s: this.s });
-    await pics; while (this.cover.draw()) await task();
-    this.rings.touch(); await this.rings.move(this.x, this.z);
+    if (this.main) await this.lay({ main: this.main, opps: this.opps, s: this.s });
+    performance.mark('place: laid'); await pics; performance.mark('place: files'); while (this.cover.draw()) await task(); performance.mark('place: pictures');
+    this.laid = this.cover.version; await this.rings.move(this.x, this.z);
+    if (this.main) { this.lastEnd = this.main.c.n; this.lastTry = performance.now() - 4e3; } // more of his road is laid when more of the map has come, not while the first picture is drawn
   }
   /** Trees, houses and small roads close to him, before anybody looks. */
   async fill(): Promise<void> { for (let i = 0; i < 6 && this.blocks.missing && !this.gone; i++) await this.blocks.move(this.x, this.z); this.edge.move(); }
@@ -221,6 +225,8 @@ export class Place {
     for (let t = 1; t < far + 0.8; t += 0.6) { const [x, z] = this.toMap(from.x + to.x * t, from.z + to.z * t), y = from.y + to.y * t + this.y; for (const w of this.walls) if (y < w.top && within(x, z, w.h.ring)) return Math.max(1.2, t - 0.9); }
     return 1e3;
   }
+  /** the camera stands here in the scene */
+  clear(x: number, z: number): void { const [a, b] = this.toMap(x, z); this.edge.clear(a, b); }
   /** Between two pictures: draws what has arrived and asks for what comes next. */
   tick(): void {
     if (this.gone) return; this.cover.draw();
@@ -232,7 +238,7 @@ export class Place {
   private async stream(): Promise<void> {
     if (this.busy) return; this.busy = true;
     try {
-      await Promise.allSettled([this.cover.need(this.x, this.z), this.atlas.need(this.x, this.z, SHEETS), ...HEIGHTS.map(([z, r]) => this.relief.need(z, this.x, this.z, r))]);
+      await Promise.allSettled([this.cover.need(this.x, this.z), this.atlas.need(this.x, this.z, SHEETS), ...this.hs.map(([z, r]) => this.relief.need(z, this.x, this.z, r))]);
       for (const r of this.roads()) { const q = r === this.main ? { s: this.s, d: 0 } : this.other(r); await r.lay(q.s, q.d); }
       if (performance.now() - this.swept > 30e3) { this.swept = performance.now(); this.relief.forget(this.x, this.z, 5000); }
       await new Promise((r) => setTimeout(r, 500));

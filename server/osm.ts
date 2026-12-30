@@ -1,6 +1,6 @@
 // What stands around him, from OpenStreetMap itself. It knows more than the tiles of the map: when a place is open, whether a filling station has a shop.
 // Asked only while he stands, once for each place, and remembered. When it does not answer, the tiles do.
-import { unmanned, type Kind, type Spot } from '../src/core/where.ts';
+import { called, unmanned, type Kind, type Spot } from '../src/core/where.ts';
 
 const URL = 'https://overpass-api.de/api/interpreter', R = 350, BLOCK = 90;
 /** houses where people live */
@@ -48,7 +48,7 @@ export function spotsOf(all: El[], lat: number, lon: number): Spot[] {
   let list: (Spot & { own?: boolean })[] = [];
   for (const e of all) {
     const t = e.tags ?? {}, kind = kindOf(t), r = kind && reach(e, lat, lon); if (!kind || !r || r.m > (kind === 'flat' ? BLOCK : R)) continue;
-    const name = kind === 'flat' ? null : t['name:uk'] ?? t.name ?? t.brand ?? null, s: Spot = { kind, name, m: Math.round(r.m), at: [+r.at[0].toFixed(6), +r.at[1].toFixed(6)] };
+    const name = kind === 'flat' ? null : t['name:uk'] ?? (kind === 'sight' ? t['name:en'] : undefined) ?? t.name ?? t.brand ?? null /* what a sight is, few can read in Finnish; a shop is called as its sign says */, s: Spot = { kind, name: called(kind, name), m: Math.round(r.m), at: [+r.at[0].toFixed(6), +r.at[1].toFixed(6)] };
     if (kind === 'fuel') { if (t.shop === 'no' || t.automated === 'yes' || /self.?serv/i.test(t.description ?? '')) s.staff = false; else if (t.shop) s.staff = true; }
     if (t.opening_hours) s.hours = t.opening_hours.slice(0, 200); list.push(s);
   }
@@ -69,7 +69,7 @@ export async function elementsAround(lat: number, lon: number): Promise<El[]> {
   return [...near.filter((x) => x.k !== 'flat').slice(0, 150), ...homes].map((x) => slim(x.e)); // the nearest are enough, and the shared memory takes no big files
 }
 /** Only what is needed later: a town centre has hundreds of outlines. */
-const KEEP = /^(building|amenity|tourism|shop|railway|public_transport|highway|historic|barrier|aeroway|name|name:uk|brand|opening_hours|automated|description|access)$/;
+const KEEP = /^(building|amenity|tourism|shop|railway|public_transport|highway|historic|barrier|aeroway|name|name:uk|name:en|brand|opening_hours|automated|description|access)$/;
 const slim = (e: El): El => {
   const r = (g?: (Pt | null)[]): (Pt | null)[] | undefined => g?.map((p) => p && { lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6) });
   return { type: e.type, ...(e.lat != null && { lat: e.lat, lon: e.lon }), ...(e.geometry && { geometry: r(e.geometry) }), ...(e.members && { members: e.members.filter((m) => m.role !== 'inner').map((m) => ({ role: m.role, geometry: r(m.geometry) })) }), tags: Object.fromEntries(Object.entries(e.tags ?? {}).filter(([k]) => KEEP.test(k)).map(([k, v]) => [k, v.slice(0, 200)])) };

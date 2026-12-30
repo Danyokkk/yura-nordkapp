@@ -1,7 +1,7 @@
 import { REROUTE_KM, REROUTE_MS, ROAD_BEND, ROAD_JUMP, ROAD_STEP, ROAD_WINDOW } from './config.ts';
 import { LAST, R, cpIdx, dist, lineTo, nextIdx, type State } from './route.ts';
 
-/** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route. 1: a bend that is kept only for the shape of the line, kilometres are not counted along it */
+/** [lat, lon, km]: km from the start when decoded, km to the finish once it belongs to a route. 1: a bend that is kept only for the shape of the line, kilometres are not counted along it; fifth, only far behind him: km of the way since the point before, see pack.ts */
 export type RoadPt = [number, number, number, ...number[]];
 
 /** Google polyline (precision 5), thinned to `step` km; with `bend` also closer, wherever the line would leave the road by more than so many km. Km are summed over all vertices before thinning. */
@@ -31,14 +31,16 @@ export interface Near { i: number; t: number; d: number }
 /** Nearest segment of a polyline among the first n vertices: end index (-1 if none), share 0..1, distance in km */
 export function nearest(pts: ArrayLike<ArrayLike<number>>, lat: number, lon: number, n = pts.length): Near {
   const k = Math.cos((lat * Math.PI) / 180), px = lon * k;
-  let best: Near = { i: -1, t: 0, d: Infinity };
-  for (let i = 1; i < Math.min(n, pts.length); i++) {
-    const ax = pts[i - 1][1] * k, ay = pts[i - 1][0], dx = pts[i][1] * k - ax, dy = pts[i][0] - ay;
-    const t = dx || dy ? Math.max(0, Math.min(1, ((px - ax) * dx + (lat - ay) * dy) / (dx * dx + dy * dy))) : 0;
-    const d = Math.hypot(ax + dx * t - px, ay + dy * t - lat) * 111.2;
-    if (d < best.d) best = { i, t, d };
+  // thousands of bends for every question, so nothing is asked twice and nothing is made on the way
+  const end = Math.min(n, pts.length); let at = -1, share = 0, least = Infinity, ax = end > 1 ? pts[0][1] * k : 0, ay = end > 1 ? pts[0][0] : 0;
+  for (let i = 1; i < end; i++) {
+    const p = pts[i], bx = p[1] * k, by = p[0], dx = bx - ax, dy = by - ay, q = dx * dx + dy * dy;
+    let t = q > 0 ? ((px - ax) * dx + (lat - ay) * dy) / q : 0; if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = ax + dx * t - px, ey = ay + dy * t - lat, d = ex * ex + ey * ey;
+    if (d < least) { least = d; at = i; share = t; }
+    ax = bx; ay = by;
   }
-  return best;
+  return { i: at, t: share, d: Math.sqrt(least) * 111.2 };
 }
 
 /** The way from a to b along a road: all its bends between them. Null when they do not lie on it or the way along it is a detour: then he goes straight. */
@@ -48,6 +50,18 @@ export function along(road: ArrayLike<ArrayLike<number>>, a: readonly number[], 
   if (e.i > s.i) for (let i = s.i; i < e.i; i++) put(i); else for (let i = s.i - 1; i >= e.i; i--) put(i); out.push([b[0], b[1]]);
   let len = 0; for (let i = 1; i < out.length; i++) len += dist(...out[i - 1], ...out[i]);
   return len < dist(a[0], a[1], b[0], b[1]) * 1.5 + 0.1 ? out : null;
+}
+/** Direction from one place to the next, degrees from north. */
+export const toward = (a: ArrayLike<number>, b: ArrayLike<number>): number => ((Math.atan2((b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180), b[0] - a[0]) * 180) / Math.PI + 360) % 360;
+/**
+ * Where he looks on each part of a way ([lat, lon, km from its start]): along the road. The first and the last part come from beside the road or go there, when they are short they take it from their neighbour.
+ * Null when the way does not tell: it is only a few metres long, or it runs against the direction in which he drives (head). Then the scene had driven him a little ahead of his phone and he is put back; he did not turn around.
+ */
+export function looks(way: ArrayLike<ArrayLike<number>>, head: number | null): number[] | null {
+  const n = way.length - 1, long = (a: number, b: number): boolean => way[b][2] - way[a][2] >= 0.03; let i = n - 1; while (i > 0 && !long(i, n)) i--;
+  if (n < 2 || !long(i, n) || (head != null && Math.abs(((toward(way[i], way[n]) - head + 540) % 360) - 180) > 120)) return null;
+  const out = Array.from({ length: n }, (_, j) => toward(way[j], way[j + 1])), a = long(0, 1), z = long(n - 1, n);
+  if (n === 2 && !a && !z) return out.fill(toward(way[0], way[2])); if (!a) out[0] = out[1]; if (!z) out[n - 1] = out[n - 2]; return out;
 }
 /** Turns an OSRM geometry into [lat, lon, km to the end]. */
 export function fromPolyline(geometry: string): RoadPt[] {
@@ -113,8 +127,16 @@ export class RoadPlanner {
     return true;
   }
 
+  /** The server has the road of all of us ready. Until it has come, or has failed to, nobody else is asked. */
+  async expect(road: Promise<{ pts: RoadPt[]; n: number } | null>, st: State): Promise<void> {
+    if (this.road || this.routing) return; this.routing = true; this.lastReq = Date.now();
+    this.ready = await road.catch(() => null); this.routing = false; this.lastReq = 0; this.plan(st, st.lat == null);
+  }
+  private ready: { pts: RoadPt[]; n: number } | null = null;
+
   /** draft: only draw what is known, no request */
   plan(st: State, draft = false): void {
+    if (this.ready && st.lat != null) { const r = this.ready; this.ready = null; this.restore(r.pts, r.n, st); } // it waited for his place
     const n = nextIdx(st.done), pos: LL = st.lat != null ? [st.lat, st.lon!] : R[0].via;
     this.over = n >= R.length;
     if (this.over) {

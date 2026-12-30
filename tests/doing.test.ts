@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACTS, judge, picture, roomOf, type Act, type Shot, type Signs } from '../src/core/doing.ts';
-import { about, boardDeed } from '../src/core/deed.ts';
+import { about, boardDeed, sightOf } from '../src/core/deed.ts';
 import { KINDS, type Kind, type Spot, type Sure, type Verdict } from '../src/core/where.ts';
 
 const MIN = 6e4, NOW = 1_800_000_000_000;
@@ -29,6 +29,7 @@ test('doing: the map names the place after ten minutes, not when he passes it', 
   assert.equal(says({ place: at(fuel), still: 12 * MIN, car: true, kmh: 60 }), 'car phone: Юра в машині');
   assert.equal(says({ place: at(mac), still: 50 * MIN, fresh: false, kmh: null }), 'rest map: Востаннє Юру бачили біля McDonald’s', 'the last thing that is known');
   assert.equal(says({ place: at(spot('stop', 'Hertsön')), still: 12 * MIN }), 'stand map: Юра стоїть на зупинці Hertsön');
+  assert.equal(says({ place: at(spot('stop', 'Kylätie 1250'), 'open', [spot('stop', 'Kylätie 1250'), spot('stop', 'Kylätie 1261')]), still: 12 * MIN }), 'stand map: Юра стоїть на зупинці', 'a stop in the country is called after a house, and its address is nobody\'s business');
   assert.equal(says({ place: at(spot('border', 'Medyka')), still: 40 * MIN }), 'stand map: Юра стоїть на кордоні');
   assert.equal(says({ place: at(spot('station', 'Luleå C')), still: 40 * MIN }), 'rest map: Юра зараз на вокзалі');
   assert.equal(says({ place: at(spot('sight', 'Storforsen')), still: 12 * MIN }), 'stand map: Юра зупинився біля Storforsen');
@@ -38,6 +39,12 @@ test('doing: nothing is said more surely than it is known', () => {
   assert.equal(says({ place: at(mac, 'open', [mac, max, fuel]), still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра сидить у теплі біля McDonald’s, Max або Circle K');
   assert.equal(says({ place: at(mac, 'open', [mac, max, fuel]), still: 30 * MIN }), 'rest map: Юра зупинився біля McDonald’s, Max або Circle K');
   assert.equal(says({ place: { ...at(mac), sure: 'no' }, still: 30 * MIN }), 'stand phone: Юра стоїть');
+  const village = { ...at(hotel, 'open', [hotel, mac]), mark: spot('sight', 'Santa Claus Village', 4) };
+  assert.equal(says({ place: village, still: 45 * MIN, fresh: false, kmh: null }), 'rest map: Востаннє Юру бачили біля Santa Claus Village', 'a sight right at his point');
+  assert.deepEqual(boardDeed(judge(signs({ place: village, still: 45 * MIN, fresh: false, kmh: null })), 45 * MIN, null), []);
+  const sign = (s: Partial<Signs>): string | null => sightOf(judge(signs({ place: village, still: 45 * MIN, ...s })))?.name ?? null;
+  assert.equal(sign({ fresh: false, kmh: null }), 'Santa Claus Village'); assert.equal(sign({ day: true, shot: shot(3, false) }), 'Santa Claus Village', 'he waits for a car there');
+  assert.equal(says({ place: village, still: 45 * MIN, shot: shot(3, true) }), 'rest stream: Юра сидить у теплі біля Santa Claus Village'); assert.equal(sign({ shot: shot(3, true) }), null, 'he sits in one of the houses, the sign shows those');
 });
 test('doing: a certain picture settles whether he is inside', () => {
   assert.equal(says({ place: at(fuel), still: 30 * MIN, shot: shot(3, true) }), 'rest stream: Юра зараз на заправці Circle K');
@@ -100,7 +107,7 @@ test('picture: his sign is up only while he really waits for a car', () => {
   assert.equal(shows({ still: 5 * MIN, place: at(mac), shot: shot(3, true) }), 'yura-rest');
   assert.equal(shows({ car: true, kmh: 90 }), 'car-34'); assert.equal(shows({ kmh: 4 }), 'yura-stand');
 });
-test('deed: every answer has words that read well, sleep is not told, and a line for the board', () => {
+test('deed: every answer has words that read well, sleep is not told without his stream, and a line for the board', () => {
   const said = new Set<Act | null>();
   for (const kind of KINDS) for (const name of ['Назва', null]) for (const sure of ['yes', 'likely', 'open'] as Sure[]) for (const p of [null, shot(2, true), shot(2, true, true), shot(2, false)]) for (const day of [true, false]) for (const gone of [null, { at: NOW, to: 'wc' as const }, { at: NOW, to: 'bath' as const }]) {
     const a = spot(kind, name), j = judge(signs({ still: 30 * MIN, day, shot: p, gone, place: at(a, sure, sure === 'open' ? [a, mac] : [a]) })), t = plain(about(j)), key = `${kind} ${name} ${sure}: ${t}`; said.add(j.act);
@@ -109,7 +116,7 @@ test('deed: every answer has words that read well, sleep is not told, and a line
     assert.ok(boardDeed(j, 30 * MIN, null).every((x) => x.length > 3), key); if (j.doing === 'rest' && !j.act) assert.equal(j.room, roomOf(kind) ?? 'other_indoor', key);
   }
   for (const kind of KINDS) if (kind !== 'flat') /* see flat.test.ts */ for (const name of ['Назва', null]) { const a = spot(kind, name), t = plain(about(judge(signs({ still: 30 * MIN, fresh: false, kmh: null, place: at(a) })))); assert.match(t, /^Востаннє Юру бачили (біля|на|поруч)[а-яіїєґ’ ]*$/i, t); }
-  for (const a of ACTS) if (a !== 'eating' && a !== 'talking') assert.ok(said.has(a), a);
+  for (const a of ACTS) if (a !== 'eating' && a !== 'talking' && a !== 'sleeping' /* see watch.test.ts */) assert.ok(said.has(a), a);
   const board = (s: Partial<Signs>, t: number) => boardDeed(judge(signs({ ...s, still: t * MIN })), t * MIN, 0);
   assert.deepEqual(board({ place: at(fuel) }, 134), ['біля заправки, 2 год', 'біля заправки']);
   assert.deepEqual(board({}, 20), ['чекає на машину']);

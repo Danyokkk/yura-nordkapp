@@ -33,8 +33,9 @@ export function sites(rows: Row<CamRow>[]): Site[] {
   for (const s of out.values()) s.views.sort((a, b) => ({ 1: 0, [-1]: 1, 2: 2, 0: 3 })[a.way]! - ({ 1: 0, [-1]: 1, 2: 2, 0: 3 })[b.way]!);
   return [...out.values()];
 }
-let known: Site[] = [];
-export const norCams = async (): Promise<Site[]> => (known = sites(await ask<CamRow>('CctvSimple_v2', 'CAMERA_ID,GEOM,DESCRIPTION,ORIENTATION_DESCRIPTION,STATUS_STILL_IMAGE_AVAILABILITY,ROAD_NUMBER', 'bbox=68.4,20,71.4,28.6,urn:ogc:def:crs:EPSG::4326')));
+let known: Site[] = [], asking: Promise<Site[]> | null = null;
+/** Two parts of the page want it in the same moment: the second one takes the answer of the first. */
+export const norCams = (): Promise<Site[]> => (asking ??= (async () => known = sites(await ask<CamRow>('CctvSimple_v2', 'CAMERA_ID,GEOM,DESCRIPTION,ORIENTATION_DESCRIPTION,STATUS_STILL_IMAGE_AVAILABILITY,ROAD_NUMBER', 'bbox=68.4,20,71.4,28.6,urn:ogc:def:crs:EPSG::4326')))().finally(() => { setTimeout(() => { asking = null; }, 6e4); }));
 
 const NAMES: Record<string, string> = { Nordkapp: 'Нордкап', Skarsvågkrysset: 'Поворот на Скарсвог', Skarsvågrevva: 'Дорога до Скарсвога', Kamøyværkrysset: 'Поворот на Камейвер', Vesterpollen: 'Вестерполлен', Vedbotn: 'Ведботн, Порсангер-фіорд', Gjøkenes: 'Біля Лаксельва', Karigasniemi: 'Кордон із Фінляндією' };
 /** «Нордкап, траса E 69» */

@@ -4,6 +4,7 @@ import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { Frame } from '../core/frame.ts';
 import { raw, rng } from '../core/houses.ts';
+import { pictureAt } from '../data/tiles.ts';
 import { homes, within } from '../data/ways.ts';
 
 /** z14 tile: address of the vector tiles, how many trees at most */
@@ -15,7 +16,6 @@ export interface Town { parts: Part[]; lamps: Float32Array; trees: Float32Array 
 /** bytes of one corner of a house */
 export const STEP = 24;
 
-const PICTURE = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
 const post = self.postMessage.bind(self) as (m: unknown, t?: Transferable[]) => void;
 const stop = new Map<number, AbortController>();
 
@@ -69,7 +69,7 @@ async function town(q: AskTown, signal: AbortSignal): Promise<Town> {
 }
 
 // ---------------------------------------------------------------- snow
-const bitmap = async (z: number, x: number, y: number, signal?: AbortSignal): Promise<ImageBitmap> => { const r = await fetch(`${PICTURE}${z}/${y}/${x}`, { signal }); if (!r.ok) throw Error('' + r.status); return createImageBitmap(await r.blob()); };
+const bitmap = async (z: number, x: number, y: number, signal?: AbortSignal): Promise<ImageBitmap> => { const r = await fetch(pictureAt(z, x, y), { signal }); if (!r.ok) throw Error('' + r.status); return createImageBitmap(await r.blob()); };
 /** The surroundings of a picture, from three zoom steps further out: how bright the land is around every place. One of them serves 64 pictures. */
 const wides = new Map<string, Promise<Float32Array | null>>();
 const lin = new Float32Array(256); for (let i = 0; i < 256; i++) { const c = i / 255; lin[i] = c * c * (c * 0.3 + 0.7); }
@@ -86,13 +86,21 @@ function wide(z: number, x: number, y: number): Promise<Float32Array | null> {
 const hash = (x: number, y: number): number => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263); h = Math.imul(h ^ (h >>> 13), 1103515245); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const smooth = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const out8 = new Uint8ClampedArray(1025); for (let i = 0; i < 1025; i++) { const c = i / 1024; out8[i] = 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055); }
+/** Up to zoom 11 the pictures come from another series than from 12 on, a darker one: the same moor would be a dark forest in the distance and white close by, with a straight edge between them.
+ *  How much darker it is, by latitude, measured at 50 places along the road. */
+const DARKER = 11, DIM = [50, 1.15, 54, 1.25, 57, 1.7, 62, 1.7, 65.5, 1.35, 66.7, 1.45, 67.4, 1.33, 68.4, 1.14, 68.8, 1.18, 69.2, 1.6, 69.5, 2.2, 69.8, 2.3, 70.05, 1.6, 70.5, 1.35, 71.2, 1.3];
+/** y: where on the map, 0 to 1 from north to south */
+function dim(y: number): number {
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI; let i = 0; while (i < DIM.length - 4 && lat > DIM[i + 2]) i += 2;
+  const t = Math.max(0, Math.min(1, (lat - DIM[i]) / (DIM[i + 2] - DIM[i]))); return DIM[i + 1] + (DIM[i + 3] - DIM[i + 1]) * t;
+}
 /** Forest stays dark and carries snow on its crowns, open land turns white but keeps its furrows, paths and shadows. */
 async function snow(q: AskSnow, signal: AbortSignal): Promise<ImageBitmap> {
   const up = Math.min(3, q.z), k = 2 ** up, [b, w] = await Promise.all([bitmap(q.z, q.x, q.y, signal), wide(q.z - up, Math.floor(q.x / k), Math.floor(q.y / k))]), N = b.width, cv = new OffscreenCanvas(N, N), c = cv.getContext('2d', { willReadFrequently: true })!;
-  c.drawImage(b, 0, 0); b.close(); const im = c.getImageData(0, 0, N, N), d = im.data, ox = ((q.x % k) / k) * 64, oy = ((q.y % k) / k) * 64, step = 64 / k / N, near = smooth(13, 16, q.z);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const o = (j * N + i) * 4, L = lum(d, o), r = lin[d[o]], g = lin[d[o + 1]], bl = lin[d[o + 2]]; let m = 0.09;
-    if (w) { const fx = Math.max(0, Math.min(62.99, ox + (i + 0.5) * step - 0.5)), fy = Math.max(0, Math.min(62.99, oy + (j + 0.5) * step - 0.5)), a = Math.floor(fx), e = Math.floor(fy), u = fx - a, v = fy - e, p = e * 64 + a; m = (w[p] * (1 - u) + w[p + 1] * u) * (1 - v) + (w[p + 64] * (1 - u) + w[p + 65] * u) * v; }
+  c.drawImage(b, 0, 0); b.close(); const im = c.getImageData(0, 0, N, N), d = im.data, ox = ((q.x % k) / k) * 64, oy = ((q.y % k) / k) * 64, step = 64 / k / N, near = smooth(13, 16, q.z), y0 = q.y / 2 ** q.z, e0 = dim(y0), e1 = dim(y0 + 1 / 2 ** q.z);
+  for (let j = 0; j < N; j++) for (let i = 0, more = e0 + ((e1 - e0) * (j + 0.5)) / N, own = q.z > DARKER ? 1 : more, far = q.z - up > DARKER ? 1 : more; i < N; i++) {
+    const o = (j * N + i) * 4, L = lum(d, o) * own, r = lin[d[o]] * own, g = lin[d[o + 1]] * own, bl = lin[d[o + 2]] * own; let m = 0.09;
+    if (w) { const fx = Math.max(0, Math.min(62.99, ox + (i + 0.5) * step - 0.5)), fy = Math.max(0, Math.min(62.99, oy + (j + 0.5) * step - 0.5)), a = Math.floor(fx), e = Math.floor(fy), u = fx - a, v = fy - e, p = e * 64 + a; m = (w[p] * (1 - u) + w[p + 1] * u) * (1 - v) + (w[p + 64] * (1 - u) + w[p + 65] * u) * v; m *= far; }
     const rel = L / (m + 0.008), grain = hash(q.x * 256 + i, q.y * 256 + j) - 0.5;
     // green or dark: crowns of trees and their shadows
     const green = smooth(0.0, 0.012, g - Math.max(r, bl) + 0.004), dark = 1 - smooth(0.030, 0.085, L), tree = Math.max(dark * (0.45 + 0.55 * green), smooth(0.9, 0.55, rel) * dark), top = smooth(0.7, 1.6, rel);

@@ -66,7 +66,7 @@ export function connectTracker(on: (e: TrackerEvent) => void): { refresh(): void
     on(read(data));
   };
   const pull = () =>
-    fetch(PULL, { cache: 'no-store' })
+    fetch(PULL, { cache: 'no-store', signal: AbortSignal.timeout(18e3) })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((d) => { if (!closed && d && (!data?.reportedAt || !(d.reportedAt < data.reportedAt))) { data = d; emit(); } })
       .catch(() => { if (!data) on({ type: 'error' }); });

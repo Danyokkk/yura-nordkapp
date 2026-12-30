@@ -5,7 +5,7 @@ import { sizeOf } from './cape.ts';
 import { Frame } from '../core/frame.ts';
 import { FRONT, ROOF } from '../three/real/front.ts';
 import { askTown } from './ground.ts';
-import { DONE, patience } from './programs.ts';
+import { DONE, YOUNG, patience } from './programs.ts';
 
 /** bytes of one corner of a house, see ground.worker.ts */
 const STEP = 24;
@@ -65,9 +65,9 @@ const GLOW_F = `#version 300 es
 precision highp float;
 in vec2 v_q; in float v_k; out vec4 o; uniform float u_dark, u_far, u_px;
 void main() {
-  float a; vec3 c; if (u_px > 0.) { float r = length(gl_PointCoord - .5) * 2.; a = smoothstep(.42, .10, r) * 1.2 + .34 * exp(-r * r * 5.) * smoothstep(1., .7, r); c = vec3(1., .84, .60); }
+  float a; vec3 c; if (u_px > 0.) { float r = length(gl_PointCoord - .5) * 2.; a = (1. - smoothstep(.10, .42, r)) * 1.2 + .34 * exp(-r * r * 5.) * (1. - smoothstep(.7, 1., r)); c = vec3(1., .84, .60); }
   else { float r = dot(v_q, v_q); a = max(0., exp(-r * 3.4) - .034) * .50; c = vec3(1., .73, .42); }
-  o = vec4(c * a * u_dark * smoothstep(1.25, .45, v_k / u_far), 0.);
+  o = vec4(c * a * u_dark * (1. - smoothstep(.45, 1.25, v_k / u_far)), 0.);
 }`;
 const TREE_V = `#version 300 es
 precision highp float;
@@ -84,8 +84,8 @@ ${LIGHT}
 float vh(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(vh(i), vh(i + vec2(1, 0)), f.x), mix(vh(i + vec2(0, 1)), vh(i + vec2(1, 1)), f.x), f.y); }
 void main() {
-  float n = vn(v_p * 2.3) * .6 + vn(v_p * 6.1) * .4, load = smoothstep(.02, .25, u_snow); vec3 c = mix(vec3(.016, .034, .022), vec3(.050, .080, .044), n) * mix(.30, 1.25, smoothstep(-.1, .35, v_s) * smoothstep(1.05, .55, v_s)); if (v_s < -.5) c = vec3(.06, .045, .035);
-  float lies = smoothstep(.04, .20, v_s) * smoothstep(.72, .34, v_s) * smoothstep(.34, .62, n + .16 * v_up); c = mix(c, vec3(.74, .80, .88), load * lies * .92); // snow on the branches, dark below the next ones
+  float n = vn(v_p * 2.3) * .6 + vn(v_p * 6.1) * .4, load = smoothstep(.02, .25, u_snow); vec3 c = mix(vec3(.016, .034, .022), vec3(.050, .080, .044), n) * mix(.30, 1.25, smoothstep(-.1, .35, v_s) * (1. - smoothstep(.55, 1.05, v_s))); if (v_s < -.5) c = vec3(.06, .045, .035);
+  float lies = smoothstep(.04, .20, v_s) * (1. - smoothstep(.34, .72, v_s)) * smoothstep(.34, .62, n + .16 * v_up); c = mix(c, vec3(.74, .80, .88), load * lies * .92); // snow on the branches, dark below the next ones
   o = seen(shade(c, normalize(v_n)) * mix(.55, 1., smoothstep(0., .5, v_up)), v_w);
 }`;
 
@@ -199,7 +199,7 @@ export class TownLayer implements CustomLayerInterface {
   private prog(k: string, v: string, f: string): Prog | null {
     const had = this.progs[k]; if (had !== undefined) return had; const gl = this.gl; let m = this.making[k];
     if (!m) { const sh = (t: number, src: string) => { const s = gl.createShader(t)!; gl.shaderSource(s, src); gl.compileShader(s); return s; }, p = gl.createProgram()!; gl.attachShader(p, sh(gl.VERTEX_SHADER, v)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, f)); gl.linkProgram(p); this.making[k] = m = { p, at: performance.now() }; }
-    if (gl.getExtension('KHR_parallel_shader_compile') && !gl.getProgramParameter(m.p, DONE) && performance.now() - m.at < patience()) { this.map.triggerRepaint(); return null; }
+    if (gl.getExtension('KHR_parallel_shader_compile') && (performance.now() - m.at < YOUNG || !gl.getProgramParameter(m.p, DONE)) && performance.now() - m.at < patience()) { this.map.triggerRepaint(); return null; }
     this.making[k] = undefined; if (!gl.getProgramParameter(m.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.error(k, gl.getProgramInfoLog(m.p), ...(gl.getAttachedShaders(m.p) ?? []).map((s) => gl.getShaderInfoLog(s))); this.progs[k] = null; return null; }
     const p = m.p, at = new Map<string, WebGLUniformLocation | null>(); return (this.progs[k] = { p, u: (n) => { if (!at.has(n)) at.set(n, gl.getUniformLocation(p, n)); return at.get(n)!; } });
   }

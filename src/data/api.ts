@@ -1,4 +1,5 @@
 import { OSRM } from '../core/config.ts';
+import { unpack, type Packed } from '../core/pack.ts';
 import { along, decode, fromPolyline, nearest, type RoadPt } from '../core/roads.ts';
 import { cleanTrack, decodeSeed, type TrackPt } from '../core/track.ts';
 
@@ -9,7 +10,7 @@ const isJson = (r: Response) => /json/.test(r.headers.get('content-type') ?? '')
 /** Points of the shared recording that are newer than this second; 0 asks for everything. */
 export async function fetchTrack(after: number): Promise<TrackPt[] | null> {
   try {
-    const r = await fetch('/api/track' + (after ? '?after=' + after : ''));
+    const r = await fetch('/api/track' + (after ? '?after=' + after : ''), { signal: AbortSignal.timeout(25e3) });
     if (r.ok && isJson(r)) { hasApi = true; return cleanTrack(await r.json()); }
     hasApi = false;
   } catch { /* offline */ }
@@ -44,6 +45,11 @@ export function cachedRoute(): { pts: RoadPt[]; n: number } | null {
   } catch { return null; }
 }
 
+/** The planned road through his place as our server keeps it for everybody, a third of what OSRM sends. Null: there is none, OSRM is asked. */
+export async function fetchRoad(): Promise<{ pts: RoadPt[]; n: number } | null> {
+  const r = await fetch('/api/road', { signal: AbortSignal.timeout(5000) }); if (!r.ok || !isJson(r)) return null;
+  const p = (await r.json()) as Packed; known[1] = p.near; return { pts: unpack(p), n: p.n };
+}
 /** Road route through the points, straight from OSRM as on the original site. When a network blocks it, our function asks instead. */
 export async function fetchRoute(pts: [number, number][], n: number | null): Promise<RoadPt[]> {
   const path = pts.map((p) => p[1].toFixed(5) + ',' + p[0].toFixed(5)).join(';');
@@ -56,5 +62,5 @@ export async function fetchRoute(pts: [number, number][], n: number | null): Pro
   };
   try { return await read(await fetch(OSRM + path + '?overview=full&geometries=polyline', { signal: AbortSignal.timeout(15e3) })); }
   catch (e) { if (!hasApi) throw e; }
-  return read(await fetch('/api/route?p=' + encodeURIComponent(path)));
+  return read(await fetch('/api/route?p=' + encodeURIComponent(path), { signal: AbortSignal.timeout(25e3) }));
 }

@@ -7,10 +7,10 @@
 <meta name="description" content="Юра Білий їде автостопом із Києва на Нордкап: 7 країн, 14 днів, без грошей. Дивіться наживо на 3D-карті, де він зараз, яка там погода і чи встигає.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#0a1322">
-<link rel="icon" href="/favicon.ico?v=2" sizes="16x16 32x32 48x48">
-<link rel="icon" href="/icon-96.png?v=2" sizes="96x96" type="image/png">
-<link rel="icon" href="/icon-192.png?v=2" sizes="192x192" type="image/png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<link rel="icon" href="/favicon.ico?v=3" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/icon-96.png?v=3" sizes="96x96" type="image/png">
+<link rel="icon" href="/icon-192.png?v=3" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3">
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="apple-mobile-web-app-title" content="Юра на Нордкап">
 <meta name="mobile-web-app-capable" content="yes">
@@ -20,7 +20,7 @@
 <meta property="og:title" content="Юра їде автостопом на Нордкап: наживо">
 <meta property="og:description" content="Київ – Нордкап без грошей за 14 днів. Жива 3D-карта: де Юра зараз, яка там погода, чи встигає.">
 <meta property="og:url" content="%SITE%/">
-<meta property="og:image" content="%SITE%/og.jpg">
+<meta property="og:image" content="%SITE%/og.jpg?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -31,11 +31,13 @@
   var q = location.search;
   if (/[?&]lite\b/.test(q) || (!/[?&]full\b/.test(q) && ((n.deviceMemory || 8) <= 4 || (n.hardwareConcurrency || 8) <= 4 || matchMedia('(pointer: coarse)').matches))) { d.setAttribute('data-lite', ''); d.removeAttribute('data-intro'); }
   if (location.hash === '#poruch' || /[?&]obs=poruch\b/.test(q)) d.removeAttribute('data-intro'); // straight to him, without the flight
+  try { if (localStorage.getItem('yuraBase') === 'easy') { d.setAttribute('data-theme', 'light'); if (d.hasAttribute('data-lite')) { d.setAttribute('data-ink', 'dark'); d.style.background = '#f4f7fa'; } } } catch (e) { /* private mode */ } // the light map is bright from the first moment
+  if (window.AbortSignal && !AbortSignal.timeout) AbortSignal.timeout = function (ms) { var c = new AbortController(); setTimeout(function () { c.abort(); }, ms); return c.signal; }; // iPhones with iOS 15 do not have it
   window.first = fetch('/api/now').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
 })(document.documentElement, navigator);
 </script>
 <link rel="preload" href="/fonts/RoadUA-Bold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/FixelText-Medium.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/fixel-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preconnect" href="https://rtirl-a1d7f-default-rtdb.firebaseio.com" crossorigin>
 <link rel="stylesheet" href="/src/styles/app.css">

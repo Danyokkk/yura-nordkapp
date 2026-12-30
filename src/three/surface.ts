@@ -37,9 +37,9 @@ const TRACKS = /* glsl */ `${COMMON}
 #define N 46
 vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y); }
 float sole(vec2 p) { float a = length((p - vec2(0., .062)) / vec2(.056, .092)) - 1., b = length((p - vec2(-.004, -.098)) / vec2(.041, .058)) - 1., c = length((p - vec2(-.002, -.03)) / vec2(.038, .075)) - 1.; return min(min(a, b), c) * .05; }
-float boot(vec2 p) { float d = sole(p); float in_ = smoothstep(.006, -.007, d), tread = smoothstep(-.3, .35, sin(p.y * 210. + abs(p.x) * 60.)) * smoothstep(-.004, -.014, d);
+float boot(vec2 p) { float d = sole(p); float in_ = (1. - smoothstep(-.007, .006, d)), tread = smoothstep(-.3, .35, sin(p.y * 210. + abs(p.x) * 60.)) * (1. - smoothstep(-.014, -.004, d));
   return -in_ * (.034 + .009 * tread) + .012 * exp(-(d - .014) * (d - .014) / .000144); }
-float claw(vec2 p) { float r = 1.; for (int i = -1; i <= 1; i++) { vec2 q = rot(p, float(i) * .42); q.y -= .045; r = min(r, length(q / vec2(.013, .052)) - 1.); } r = min(r, length(p / vec2(.026, .026)) - 1.); return -.014 * smoothstep(.25, -.2, r) + .004 * exp(-(r - .45) * (r - .45) / .09); }
+float claw(vec2 p) { float r = 1.; for (int i = -1; i <= 1; i++) { vec2 q = rot(p, float(i) * .42); q.y -= .045; r = min(r, length(q / vec2(.013, .052)) - 1.); } r = min(r, length(p / vec2(.026, .026)) - 1.); return -.014 * (1. - smoothstep(-.2, .25, r)) + .004 * exp(-(r - .45) * (r - .45) / .09); }
 float H(vec2 m) { float h = 0., rim = 0.;
   for (int i = 0; i < N; i++) {
     vec2 r = h2(ivec2(i, 3), 4096, 51), q = h2(ivec2(i, 9), 4096, 52); vec2 c; float a; bool pen = i >= 34;
@@ -50,7 +50,7 @@ float H(vec2 m) { float h = 0., rim = 0.;
     float b = pen ? claw(p) : boot(p); if (b < 0.) h = min(h, b); else rim = max(rim, b); }
   return h + rim * step(-.004, h); }
 void main() { vec2 e = vec2(1. / SIZE, 0.), m = vP * METRES + vec2(ORG); float n = .004 * fbm(vP, 180, 2, 3), h = H(m), hx = H(m + e.xy * METRES), hy = H(m + e.yx * METRES);
-  float pack = smoothstep(1.35, .3, length(m * vec2(1., .9))); float g = crumbs(vP, 260, .45, 6) * .010 * pack, gx = crumbs(vP + e.xy, 260, .45, 6) * .010 * pack, gy = crumbs(vP + e.yx, 260, .45, 6) * .010 * pack;
+  float pack = (1. - smoothstep(.3, 1.35, length(m * vec2(1., .9)))); float g = crumbs(vP, 260, .45, 6) * .010 * pack, gx = crumbs(vP + e.xy, 260, .45, 6) * .010 * pack, gy = crumbs(vP + e.yx, 260, .45, 6) * .010 * pack;
   vec2 s = vec2(hx + gx - h - g, hy + gy - h - g) / (e.x * METRES); gl_FragColor = vec4(.5 + clamp(s / 1.6, -1., 1.) * .5, clamp(1. + h * 26. + n, 0., 1.), pack); }`;
 
 /** one boot print, for the trail behind him when he walks */
@@ -67,7 +67,8 @@ function plan(frag: string, size: number, metres: number, wrap: Wrapping, defs: 
   const mat = new ShaderMaterial({ vertexShader: 'varying vec2 vP; void main() { vP = uv; gl_Position = vec4(position.xy, 0., 1.); }', fragmentShader: frag, depthTest: false, depthWrite: false, toneMapped: false, defines: { SIZE: size.toFixed(1), METRES: metres.toFixed(6), ...defs } });
   const m = new Mesh(new PlaneGeometry(2, 2), mat), board = new Scene(); m.frustumCulled = false; board.add(m); plans.push({ rt, board }); return rt.texture;
 }
-interface Surfaces { snow: Texture; asph: Texture; tracks: Texture; boot: Texture; ready: Promise<void> }
+/** drawn: the card draws them, once; until then they are empty */
+interface Surfaces { snow: Texture; asph: Texture; tracks: Texture; boot: Texture; drawn: () => Promise<void> }
 let all: Surfaces | null = null;
 export function surfaces(): Surfaces {
   if (all) return all;
@@ -76,8 +77,7 @@ export function surfaces(): Surfaces {
     tracks: plan(TRACKS, big, TRAMPLE.size, ClampToEdgeWrapping, { ORG: `${(TRAMPLE.d + 5.15).toFixed(3)}, ${TRAMPLE.z.toFixed(3)}` }),
     boot: plan(BOOT, 256, 0.4, ClampToEdgeWrapping),
   };
-  onBack(() => plans.forEach(draw));
+  let ready: Promise<void> | null = null; onBack(() => { if (ready) plans.forEach(draw); });
   // on a first visit the card needs up to three seconds to translate these programs: it does so on the side, while the models are loading
-  const ready = Promise.all(plans.map(async (b) => { await into(b, () => gl().compileAsync(b.board, eye)); draw(b); })).then(() => {});
-  return (all = { ...t, ready });
+  return (all = { ...t, drawn: () => (ready ??= Promise.all(plans.map(async (b) => { await into(b, () => gl().compileAsync(b.board, eye)); draw(b); })).then(() => {})) });
 }

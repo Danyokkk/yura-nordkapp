@@ -3,7 +3,7 @@
 import { GLOBE } from '../core/config.ts';
 import { dist } from '../core/route.ts';
 import { show } from '../core/show.ts';
-import { win } from './cape.ts';
+import { side, win } from '../ui/dom.ts';
 import type { YuraMarker } from '../ui/yura.ts';
 import { calm, type LiveMap } from './map.ts';
 
@@ -37,11 +37,12 @@ export class Tour {
     let km = 0; this.km = this.way.map((p, i) => (i ? (km += dist(...this.way[i - 1], ...p)) : 0)); this.left = left; if (this.way.length < 2) return;
     this.stage = 'go'; this.paused = false; this.s = this.t = this.sum = this.n = 0; this.v.touring = true; this.fit(); this.bottom = 0;
     const per = this.per(9, 68), long = Math.min(LONG, 4200 + km * 12) * (small ? 0.72 : 1); this.low = Math.max(small ? 8.7 : 8.9, Math.min(12.6, 9 + Math.log2(long / Math.max(1, km) / per)));
-    show('car'); this.him.lead(at, this.dir(0, 0.2), this.words(0)); this.hooks.turn('go', false); this.hooks.go(left, 0, at);
+    const car = show('car'); this.him.lead(at, this.dir(0, 0.2), this.words(0)); this.hooks.turn('go', false); this.hooks.go(left, 0, at);
     if (calm.matches) { this.free = 1; this.arrive(); this.stand(); return; } // no flights for whoever asked for less motion: straight to the globe
     this.v.warm(GLOBE, 10, 14); this.v.warmLand(GLOBE, 11, 16);
     const z = (this.z0 = Math.max(10.2, Math.min(12.5, m.getZoom()))); this.z = z; this.p = 62; this.b = this.dir(0, 200 / this.per(z, at[0]));
-    this.free = 0; const q = this.v.pads; this.pad = [q.top ?? 0, q.right ?? 0, q.bottom ?? 0, q.left ?? 0]; this.v.fly(this.ahead(0, z), z, this.p, this.b, 1500); await new Promise((r) => setTimeout(r, 1560)); if (this.stage !== 'go' || this.t) return;
+    this.free = 0; const q = this.v.pads; this.pad = [q.top ?? 0, q.right ?? 0, q.bottom ?? 0, q.left ?? 0]; this.v.fly(this.ahead(0, z), z, this.p, this.b, 1500); const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+    await Promise.all([wait(1560), Promise.race([car, wait(5000)])]); if (this.stage !== 'go' || this.t) return; // he sets off when his car is there
     this.was = performance.now(); this.raf = requestAnimationFrame(this.step);
   }
   pause(v: boolean): void {
@@ -97,13 +98,13 @@ export class Tour {
     // the free part of the map changes softly: the sheet sinks, the stream opens, the headline gets a line more
     const goal = [p.top ?? 0, p.right ?? 0, p.bottom ?? 0, p.left ?? 0], g = calm.matches || !this.pad ? 1 : 1 - Math.exp(-Math.min(120, now - this.padAt) / 240); this.padAt = now; this.pad = goal.map((v, i) => { const o = this.pad?.[i] ?? v; return o + (v - o) * g; });
     let [top, right, bottom, left] = this.pad; const up = win.w < 900 && left < 200, rise = this.bottom / 150; if (up) { left *= 1 - this.free; right += 46 * this.free; } // a phone held upright: the stream stands above his plate, the buttons beside it on the right
-    top += rise * (up ? Math.max(0, Math.min(150, win.h - bottom - 152 - top)) : win.w < 900 ? 120 : Math.max(150, 790 - win.h)); // at the globe lower: its plate stays clear of the switch, his feet clear of the buttons
+    top += rise * (up ? Math.max(0, Math.min(150, win.h - bottom - 152 - top)) : side.matches ? win.h - 274 : win.w < 900 ? 120 : Math.max(150, 790 - win.h)); // at the globe lower: its plate stays clear of the switch, his feet clear of the buttons
     const want = Math.max(0, win.w + left - right - 2 * this.side) * rise; this.over = this.stage === 'there' && !calm.matches ? this.over + (want - this.over) * 0.08 : want;
-    this.v.map.jumpTo({ center: [q[1], q[0]], zoom, bearing, pitch, padding: { top, right: right + this.over, bottom, left } });
+    this.v.film({ center: [q[1], q[0]], zoom, bearing, pitch, padding: { top, right: right + this.over, bottom, left } });
   }
   /** At the globe he stands to the right of it. The picture is as large as the free part of the map allows, and the globe moves to the left until his plate is clear. */
   private side = 0; private over = 0; private seen = 0; private pad: number[] | null = null; private padAt = 0;
-  private fit(): void { const [l, r] = this.hooks.room(), k = Math.max(0.6, Math.min(innerWidth < 700 ? 0.81 : 1, (r - l - 75) / 232)); this.seen = performance.now(); this.end = 15.8 + Math.log2(k); this.side = r - 139 * k - 65; }
+  private fit(): void { const [l, r] = this.hooks.room(), k = Math.max(0.6, Math.min(innerWidth < 700 ? 0.81 : 1, side.matches ? (win.h - 118) / (win.w < 700 ? 276 : 302) : 1, (r - l - 75) / 232)); this.seen = performance.now(); this.end = 15.8 + Math.log2(k); this.side = r - 139 * k - 65; }
   /** beside the globe, on the flat side of the cliff: west of it the ground falls to the sea */
   private spot(): LL { const k = 1 / 111320; return [GLOBE[0] - 26 * k, GLOBE[1] + (56 * k) / Math.cos((GLOBE[0] * Math.PI) / 180)]; }
   private arrive(): void {
